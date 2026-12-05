@@ -86,7 +86,7 @@ class FishingCollectionBookTests(unittest.TestCase):
 
         self.assertIn("Whispering Woods Keeper", book["badges"])
         self.assertIn("Whispering Woods Angler", player["collection_titles"])
-        self.assertTrue(any("Local Regular" == title for title in player["collection_titles"]))
+        self.assertIn("Local Legend", player["collection_titles"])
         self.assertTrue(result["regional_unlocks"])
 
     def test_legacy_discoveries_keep_unknown_discovery_dates(self):
