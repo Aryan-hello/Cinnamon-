@@ -108,12 +108,16 @@ class FishingCollectionBookTests(unittest.TestCase):
         self.assertIn("book_result['biggest_weight']", game)
         self.assertIn("book_result['milestone_unlocks']", game)
 
-    def test_journal_opens_paginated_region_collection_book(self):
+    def test_book_is_single_entry_point_with_journal_and_title_menus(self):
         source = FISHING.read_text(encoding="utf-8")
         self.assertIn("class _WLFCollectionBookView", source)
-        self.assertIn("name='journal', description='Open your Fishing Collection Book'", source)
-        self.assertIn("name='book', description='Open your Fishing Collection Book'", source)
-        self.assertIn("name='set-title'", source)
+        self.assertIn("name='book', description='Open your Fishing Collection Book and its menus'", source)
+        self.assertNotIn("@_wlf_group.command(name='journal'", source)
+        self.assertNotIn("@_wlf_group.command(name='set-title'", source)
+        self.assertIn('value="journal"', source)
+        self.assertIn('value="titles"', source)
+        self.assertIn('placeholder="Choose a fishing region"', source)
+        self.assertIn('placeholder="Choose a title to equip or remove"', source)
         self.assertIn("Regional completion", source)
         self.assertIn("First discovery:", source)
 
