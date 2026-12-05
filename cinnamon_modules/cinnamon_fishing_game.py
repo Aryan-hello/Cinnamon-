@@ -284,6 +284,7 @@ class _FGView(discord.ui.View):
             f"**Weight:** {book_result['biggest_weight']:.2f} kg (this catch's heaviest specimen)\n"
             "Cinnamon yells: WE ACTUALLY DID IT!\n"
             + ('📓 NEW SPECIES!\n' if book_result['is_new'] else '')
+            + (''.join(f'🏅 Collection title unlocked: **{title}**\n' for title in book_result['milestone_unlocks']))
             + (''.join(f'🏅 Regional badge unlocked: **{badge}**\n' for badge in book_result['regional_unlocks']))
             + (f"🎁 **{_WLF_TREASURE_CHEST_TIERS[chest_tier]['label']} Treasure Chest discovered!** Use /fishing chests to view it.\n" if chest_tier else '') + bonus), view=None)
         if fish['rarity'] in ('Legendary', 'Mythical'):
