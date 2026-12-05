@@ -48,6 +48,19 @@ def _esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
+def _apply_gag_service_item_flag(item, enabled, category):
+    """Keep the shop section and GAG ticket-service metadata in sync."""
+    category = str(category or "General").strip()[:40] or "General"
+    if enabled:
+        item["category"] = "grow_a_garden"
+        item["service_type"] = "grow_a_garden"
+    else:
+        item["category"] = "General" if category.lower() == "grow_a_garden" else category
+        if item.get("service_type") == "grow_a_garden":
+            item.pop("service_type", None)
+    return item
+
+
 def _request_json(url, method="GET", data=None, headers=None):
     request_headers = {
         "User-Agent": "CinnamonDashboard/1.0 (https://cinnamon-c328.onrender.com)",
@@ -268,7 +281,8 @@ def _shop_items(guild, state):
             f"<div class='field'><label>Name</label><input name='name' maxlength='80' value='{_esc(item.get('name', item_id))}' required></div>"
             f"<div class='field'><label>Buy price (Catnip)</label><input name='price' type='number' min='1' max='10000000' value='{max(1,int(item.get('price',1)))}' required></div>"
             f"<div class='field'><label>Sell-back price (Catnip)</label><input name='sell_price' type='number' min='0' max='10000000' value='{'' if sell_value is None else max(0,int(sell_value))}' placeholder='Default: 50% of buy price'></div>"
-            f"<div class='field'><label>Category</label><input name='category' maxlength='40' value='{_esc(item.get('category','General'))}' placeholder='General, GAG Services, Materials…'></div>"
+            f"<div class='field'><label>Category</label><input name='category' maxlength='40' value='{_esc('General' if item.get('category') == 'grow_a_garden' else item.get('category','General'))}' placeholder='General, Materials…'></div>"
+            f"<label class='toggle'><input type='checkbox' name='grow_a_garden_service'{' checked' if item.get('category') == 'grow_a_garden' or item.get('service_type') == 'grow_a_garden' else ''}><span><b>Grow a Garden service</b><small>Show this item in the Grow a Garden Services shop section and allow it to be linked to GAG service tickets.</small></span></label>"
             f"<div class='field'><label>Description</label><textarea name='description' maxlength='300' rows='3'>{_esc(item.get('description',''))}</textarea></div>"
             f"<div class='field'><label>Icon / emoji</label><input name='emoji' maxlength='8' value='{_esc(item.get('emoji','🐾'))}'></div></div>"
             f"<div class='shop-editor-section'><h3>Availability & inventory</h3>"
@@ -316,6 +330,7 @@ def _shop_items(guild, state):
         "<div class='field'><label>Buy price (Catnip)</label><input name='price' type='number' min='1' max='10000000' value='1000' required></div>"
         "<div class='field'><label>Sell-back price (Catnip)</label><input name='sell_price' type='number' min='0' max='10000000' placeholder='Default: 50% of buy price'></div>"
         "<div class='field'><label>Category</label><input name='category' maxlength='40' value='General'></div>"
+        "<label class='toggle'><input type='checkbox' name='grow_a_garden_service'><span><b>Grow a Garden service</b><small>Show this item in the Grow a Garden Services shop section and allow it to be linked to GAG service tickets.</small></span></label>"
         "<div class='field'><label>Description</label><textarea name='description' maxlength='300' rows='3'></textarea></div>"
         "<div class='field'><label>Icon / emoji</label><input name='emoji' maxlength='8' value='🐾'></div></div>"
         "<div class='shop-editor-section'><h3>Availability & inventory</h3>"
@@ -3596,7 +3611,6 @@ def dashboard_action():
             updated = dict(items.get(item_id, {}))
             updated.update({
                 "name": name, "price": price,
-                "category": request.form.get("category", "General").strip()[:40] or "General",
                 "sell_price": sell_price,
                 "sellable": "sellable" in request.form,
                 "emoji": request.form.get("emoji", "🐾")[:8] or "🐾",
@@ -3617,6 +3631,11 @@ def dashboard_action():
                 "actions": item_actions,
                 "random_outcomes": random_outcomes,
             })
+            _apply_gag_service_item_flag(
+                updated,
+                "grow_a_garden_service" in request.form,
+                request.form.get("category", "General"),
+            )
             items[item_id] = updated
             def rollback_shop_item():
                 items.clear(); items.update(before)
