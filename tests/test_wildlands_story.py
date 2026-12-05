@@ -37,47 +37,40 @@ class StoryTests(unittest.TestCase):
         self.assertNotIn('    "wildlands.py",',main)
         self.assertIn('    "cinnamon_incidents.py",',main)
 
-    def test_merchant_window_and_finder_commission(self):
-        state={}
+    def test_merchants_are_permanent_and_purchases_have_no_commission(self):
         balances={(1,10):10_000,(1,20):10_000,(1,30):1000}
-        w={'ends_at':time.time()+3600, 'finder_id':30,'channel_id':123}
-        now=time.time()
-        def server(g):return {'merchant_windows':{'bait':w}}
         def player(g,u):return {'bait':{'normal':10},'rods':['twig'],'rod':'twig'}
-        logs=[]
-        async def save():logs.append('saved')
-        async def log(*a,**kw):logs.append('logged')
+        async def save():return True
+        async def log(*a,**kw):return None
+        async def react(*a,**kw):return None
         ns=dict(_WLF_PURCHASE_LOCKS={},asyncio=asyncio,economy_balances=balances,
-                _wlf_player=player,_wlf_server=server,_WLF_SHOP_NAMES={'bait':'fishing-bait-merchant'},
+                _wlf_player=player,_WLF_SHOP_NAMES={'bait':'fishing-bait-merchant'},
                 _wlf_time=time,bd_save_data=save,economy_log=log,
                 economy_balance=lambda g,u:balances[(g,u)],
-                _wlf_story_complete=lambda g,u,kind=None:False,
-                _wlf_channel=lambda guild,kind:SimpleNamespace(id=123),
-                _cm_price=lambda g,u,item,price: price,  # Normal mood preserves historical purchase totals.
-                _cp_react=lambda *a,**kw: save(),  # Side-effect stub; does not affect commission.
-                log=SimpleNamespace(exception=lambda *a:None))
-        namespace_with_functions(FISHING,[' _wlf_active'.strip(),'_wlf_window','_wlf_merchant_open','_wlf_purchase'],ns)
+                _cm_price=lambda g,u,item,price: price,
+                _cp_react=react,log=SimpleNamespace(exception=lambda *a:None))
+        namespace_with_functions(FISHING,['_wlf_active','_wlf_merchant_open','_wlf_purchase'],ns)
+        self.assertTrue(ns['_wlf_active'](1,'bait'))
+        self.assertTrue(ns['_wlf_merchant_open'](1,'bait',20))
         item={'id':'glow','price':35,'name':'Glowworm Bait'}
         def inter(u,channel):return SimpleNamespace(guild=SimpleNamespace(id=1),user=SimpleNamespace(id=u),channel_id=channel,channel=SimpleNamespace(id=channel))
         async def run():
             msg=await ns['_wlf_purchase'](inter(10,123),'bait',item,10)
-            self.assertIn('35',msg)
-            self.assertEqual(balances[(1,30)],1035)  # 10% of 350
+            self.assertIn('350',msg)
+            self.assertEqual(balances[(1,10)],9650)
+            self.assertEqual(balances[(1,30)],1000)  # no finder commission
             await ns['_wlf_purchase'](inter(30,123),'bait',item,10)
-            self.assertEqual(balances[(1,30)],1035-350)  # no self commission
+            self.assertEqual(balances[(1,30)],650)
             await ns['_wlf_purchase'](inter(20,456),'bait',item,10)
-            self.assertEqual(balances[(1,30)],1035-350)  # elsewhere = no commission
-            w['ends_at']=time.time()-5
-            self.assertFalse(ns['_wlf_merchant_open'](1,'bait',20))
+            self.assertEqual(balances[(1,20)],9650)
         asyncio.run(run())
-
     def test_fish_and_story_preserve_existing_data_keys(self):
         text=FISHING.read_text()
         self.assertIn("'wildlands_fishing_v1'",text)
         self.assertIn("'wildlands_story_v2'",text)
-        self.assertIn('merchant_windows',text)
-        self.assertIn('closed_notice',text)
-        self.assertIn('story for permanent',text)
+        self.assertIn("Both fishing merchants are permanent public shops.",text)
+        self.assertNotIn("commission = cost // 10",text)
+        self.assertNotIn("async def _wlf_expire_shops",text)
 
 
 if __name__=='__main__':unittest.main()
