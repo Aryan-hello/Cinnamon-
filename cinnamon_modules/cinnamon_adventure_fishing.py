@@ -264,16 +264,13 @@ def _wlf_collection_region_lines(player, area):
 
 
 class _WLFCollectionBookView(discord.ui.View):
+    """One entry point for the book, regional journal and title management."""
     def __init__(self, guild_id, user_id):
         super().__init__(timeout=180)
         self.guild_id = guild_id
         self.user_id = user_id
-        self.page = "overview"
-        options = [discord.SelectOption(label="Book overview", value="overview")]
-        options.extend(discord.SelectOption(label=area[1], value=area[0]) for area in _WLF_AREAS)
-        select = discord.ui.Select(placeholder="Browse a fishing region", options=options, row=0)
-        select.callback = self.select_page
-        self.add_item(select)
+        self.page = "home"
+        self.configure()
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
@@ -281,8 +278,71 @@ class _WLFCollectionBookView(discord.ui.View):
             return False
         return True
 
+    def configure(self):
+        self.clear_items()
+        player = _wlf_player(self.guild_id, self.user_id)
+        if self.page == "home":
+            options = [
+                discord.SelectOption(label="Book overview", value="home", description="View your collection progress"),
+                discord.SelectOption(label="Browse fishing journal", value="journal", description="Open the six regional fish lists"),
+                discord.SelectOption(label="Manage collection title", value="titles", description="Equip or remove an unlocked title"),
+            ]
+            select = discord.ui.Select(placeholder="Choose a Fishing Book menu", options=options, row=0)
+        elif self.page == "journal":
+            options = [discord.SelectOption(label="Back to book menu", value="home")]
+            options.extend(
+                discord.SelectOption(label=area[1], value=area[0])
+                for area in _WLF_AREAS
+            )
+            select = discord.ui.Select(placeholder="Choose a fishing region", options=options, row=0)
+        elif self.page == "titles":
+            options = [discord.SelectOption(label="Back to book menu", value="home")]
+            if player.get("active_collection_title"):
+                options.append(discord.SelectOption(label="Remove equipped title", value="clear_title"))
+            options.extend(
+                discord.SelectOption(
+                    label=title[:100], value=title,
+                    description="Currently equipped" if title == player.get("active_collection_title") else "Select to equip"
+                )
+                for title in player.get("collection_titles", [])[:23]
+            )
+            select = discord.ui.Select(
+                placeholder="Choose a title to equip or remove", options=options, row=0
+            )
+        else:
+            # The regional detail page keeps the region picker available.
+            options = [discord.SelectOption(label="Back to book menu", value="home")]
+            options.extend(discord.SelectOption(label=area[1], value=area[0]) for area in _WLF_AREAS)
+            select = discord.ui.Select(placeholder="Switch fishing region", options=options, row=0)
+        select.callback = self.select_page
+        self.add_item(select)
+
     async def select_page(self, interaction):
-        self.page = interaction.data["values"][0]
+        choice = interaction.data["values"][0]
+        if choice == "home":
+            self.page = "home"
+        elif choice == "journal":
+            self.page = "journal"
+        elif choice == "titles":
+            self.page = "titles"
+        elif self.page == "titles":
+            player = _wlf_player(self.guild_id, self.user_id)
+            if choice == "clear_title":
+                player.pop("active_collection_title", None)
+                await bd_save_data()
+            elif choice in player.get("collection_titles", []):
+                player["active_collection_title"] = choice
+                await bd_save_data()
+            else:
+                return await interaction.response.send_message(
+                    "That title is not unlocked in your Fishing Collection Book.", ephemeral=True)
+        else:
+            if any(area[0] == choice for area in _WLF_AREAS):
+                self.page = "journal_region"
+                self.region = choice
+            else:
+                self.page = "journal"
+        self.configure()
         await interaction.response.edit_message(embed=self.render(), view=self)
 
     def render(self):
@@ -290,7 +350,7 @@ class _WLFCollectionBookView(discord.ui.View):
         book = _wlf_collection_data(player)
         unique = len({key for key in player.get("seen", []) if key in _WLF_FISH})
         total = max(0, int(book.get("total_catches", 0)))
-        if self.page == "overview":
+        if self.page == "home":
             biggest = book.get("biggest_catch")
             rarest = book.get("rarest_catch")
             regions_done = sum(
@@ -313,9 +373,29 @@ class _WLFCollectionBookView(discord.ui.View):
                 f'**Unlocked titles:** {", ".join(player.get("collection_titles", [])[-10:]) or "No titles yet"}'
             )
             embed = _wlf_embed("📖 Fishing Collection Book", description)
-            embed.set_footer(text="Choose a region below to see every species, including undiscovered fish.")
+            embed.set_footer(text="Use the menu below to browse your journal or manage your collection title.")
             return embed
-        area = _wlf_area(self.page)
+        if self.page == "journal":
+            embed = _wlf_embed(
+                "📚 Fishing Journal",
+                "Choose one of the six regions from the menu below to browse its fish, discoveries and catch records."
+            )
+            embed.set_footer(text="Your journal is organised by fishing region.")
+            return embed
+        if self.page == "titles":
+            titles = player.get("collection_titles", [])
+            active = player.get("active_collection_title")
+            description = (
+                f"**Currently equipped:** {active or 'None'}\n\n"
+                + ("**Unlocked titles:**\n" + "\n".join(f"🏅 {title}" for title in titles)
+                   if titles else "You have not unlocked any collection titles yet. Discover more fish to earn them.")
+                + "\n\nChoose a title below to equip it."
+            )
+            embed = _wlf_embed("🏅 Collection Title Manager", description)
+            embed.set_footer(text="Titles are cosmetic and can be changed at any time.")
+            return embed
+
+        area = _wlf_area(self.region)
         discovered = sum(1 for key, fish in _WLF_FISH.items()
                          if fish["area"] == area[0] and key in player.get("seen", []))
         catches = sum(int(book["species"].get(key, {}).get("catches", 0))
@@ -324,9 +404,8 @@ class _WLFCollectionBookView(discord.ui.View):
                        f'**Recorded regional catches:** {catches:,}\n\n'
                        + _wlf_collection_region_lines(player, area))
         embed = _wlf_embed(f'🗺️ {area[1]} Collection', description)
-        embed.set_footer(text="Your discoveries and catch records are saved to your fishing profile.")
+        embed.set_footer(text="Choose another region or return to the book menu below.")
         return embed
-
 
 
 _WLF_TREASURE_CHEST_TIERS = {
@@ -692,7 +771,7 @@ async def fishing_start(interaction: discord.Interaction):
         '**Starter gear:** Woodland Rod + 10 Normal Bait\n'
         f'**Location:** {_wlf_area(p["area"])[1]}\n\n'
         'Use `/fishing cast` to catch fish, `/adventure gather` to discover new fishing areas, '
-        '`/fishing journal` to view discoveries, `/fishing sell` for Catnip, and `/fishing travel` to change areas. '
+        '`/fishing book` to view discoveries, `/fishing sell` for Catnip, and `/fishing travel` to change areas. '
         'Gather permanently unlocks new areas at a 12% chance.', interaction=interaction)
     await interaction.response.send_message(embed=e, ephemeral=True)
 
@@ -861,46 +940,13 @@ async def fishing_travel(interaction: discord.Interaction, location: str):
     await interaction.response.send_message(embed=_wlf_embed('🗺️ Fishing Location Updated', f'Now fishing at **{area[1]}**! Each area has its own six fish.', interaction=interaction))
 
 
-@_wlf_group.command(name='journal', description='Open your Fishing Collection Book')
-@app_commands.guild_only()
-async def fishing_journal(interaction: discord.Interaction):
-    player = _wlf_player(interaction.guild.id, interaction.user.id)
-    _wlf_collection_data(player)
-    view = _WLFCollectionBookView(interaction.guild.id, interaction.user.id)
-    await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
-
-@_wlf_group.command(name='book', description='Open your Fishing Collection Book')
+@_wlf_group.command(name='book', description='Open your Fishing Collection Book and its menus')
 @app_commands.guild_only()
 async def fishing_collection_book(interaction: discord.Interaction):
     player = _wlf_player(interaction.guild.id, interaction.user.id)
     _wlf_collection_data(player)
     view = _WLFCollectionBookView(interaction.guild.id, interaction.user.id)
     await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
-
-
-async def _wlf_collection_title_autocomplete(interaction: discord.Interaction, current: str):
-    if not interaction.guild:
-        return []
-    player = _wlf_player(interaction.guild.id, interaction.user.id)
-    return [
-        app_commands.Choice(name=title[:100], value=title)
-        for title in player.get("collection_titles", [])
-        if current.casefold() in title.casefold()
-    ][:25]
-
-
-@_wlf_group.command(name='set-title', description='Equip a title unlocked in your Fishing Collection Book')
-@app_commands.autocomplete(title=_wlf_collection_title_autocomplete)
-@app_commands.guild_only()
-async def fishing_set_collection_title(interaction: discord.Interaction, title: str):
-    player = _wlf_player(interaction.guild.id, interaction.user.id)
-    if title not in player.get("collection_titles", []):
-        return await interaction.response.send_message(
-            "You have not unlocked that fishing title yet. Check /fishing book.", ephemeral=True)
-    player["active_collection_title"] = title
-    await bd_save_data()
-    await interaction.response.send_message(
-        f"🏅 Your fishing title is now **{title}**.", ephemeral=True)
 
 
 @_wlf_group.command(name='inventory', description='View your caught fish and bait')
