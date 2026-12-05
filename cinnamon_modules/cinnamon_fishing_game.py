@@ -252,10 +252,13 @@ class _FGView(discord.ui.View):
                     if pet.get("ability") == "penguin" and _fg_random.random() < float(pet.get("value", 0.0)):
                         caught_count = 2
                     p['fish'][catch] = int(p['fish'].get(catch, 0)) + caught_count
+                    rod = next((r for r in _WLF_RODS if r['id'] == p.get('rod')), _WLF_RODS[0])
+                    bait = next((b for b in _WLF_BAIT if b['id'] == state.get('bait')), _WLF_BAIT[0])
+                    book_result = _wlf_record_catch(
+                        self.gid, self.uid, catch, caught_count,
+                        bait=bait['name'], rod=rod['name'])
                     chest_fn = globals().get('_wlf_roll_treasure_chest')
                     chest_tier = chest_fn(self.gid, self.uid) if callable(chest_fn) else None
-                    if catch not in p['seen']:
-                        p['seen'].append(catch)
             else:
                 state['phase'] = 'fight'
             await bd_save_data()
@@ -278,8 +281,10 @@ class _FGView(discord.ui.View):
             f"**Value:** {fish['value']:,} Catnip\n"
             f"**Owned:** {p['fish'][catch]}\n"
             f"**Region:** {_wlf_area(fish['area'])[1]}\n"
+            f"**Weight:** {book_result['biggest_weight']:.2f} kg (this catch's heaviest specimen)\n"
             "Cinnamon yells: WE ACTUALLY DID IT!\n"
-            + ('📓 NEW SPECIES!\n' if p['fish'][catch] == 1 else '')
+            + ('📓 NEW SPECIES!\n' if book_result['is_new'] else '')
+            + (''.join(f'🏅 Regional badge unlocked: **{badge}**\n' for badge in book_result['regional_unlocks']))
             + (f"🎁 **{_WLF_TREASURE_CHEST_TIERS[chest_tier]['label']} Treasure Chest discovered!** Use /fishing chests to view it.\n" if chest_tier else '') + bonus), view=None)
         if fish['rarity'] in ('Legendary', 'Mythical'):
             try:
