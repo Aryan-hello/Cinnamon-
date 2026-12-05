@@ -15,7 +15,7 @@ def collection_namespace():
     tree = ast.parse(source)
     wanted_assignments = {
         "_WLF_AREAS", "_WLF_RARITIES", "_WLF_FISH_NAMES", "_WLF_VALUES",
-        "_WLF_WEIGHT_RANGES_KG", "_WLF_COLLECTION_MILESTONES",
+        "_WLF_WEIGHT_RANGES_KG", "_WLF_COLLECTION_MILESTONES", "_WLF_FISH",
     }
     nodes = []
     for node in tree.body:
@@ -25,7 +25,7 @@ def collection_namespace():
                 nodes.append(node)
         elif isinstance(node, ast.For) and any(
             isinstance(child, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "_WLF_FISH"
+                isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name) and target.value.id == "_WLF_FISH"
                 for target in child.targets
             )
             for child in ast.walk(node)
