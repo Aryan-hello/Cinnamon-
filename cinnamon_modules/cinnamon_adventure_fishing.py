@@ -199,14 +199,13 @@ def _wlf_window(guild_id, kind):
 
 
 def _wlf_active(guild_id, kind):
-    window = _wlf_window(guild_id, kind)
-    return bool(window.get('manual_public', False) or
-                float(window.get('ends_at', 0)) > _wlf_time.time())
+    """Both fishing merchants are permanent public shops."""
+    return True
 
 
 def _wlf_merchant_open(guild_id, kind, user_id=None):
-    return _wlf_active(guild_id, kind) or (user_id is not None and _wlf_story_complete(guild_id, user_id, kind))
-
+    """Shop access is public and never depends on story completion."""
+    return True
 
 def _wlf_channel(guild, kind):
     raw = _wlf_window(guild.id, kind)
@@ -225,35 +224,26 @@ async def _wlf_ensure_role(guild, name):
 
 
 async def _wlf_refresh_channel(guild, kind):
-    """Create once, then alter @everyone visibility according to the current timer.
-
-    Finished-story role is permanently allowed to see it, regardless of the window.
-    """
+    """Create or repair a merchant channel and keep it visible to everyone."""
     if not (guild.me and guild.me.guild_permissions.manage_channels):
-        raise PermissionError('Cinnamon needs Manage Channels to open merchant shops.')
+        raise PermissionError('Cinnamon needs Manage Channels to create public fishing shops.')
     channel = _wlf_channel(guild, kind)
     if channel is None:
         channel = await guild.create_text_channel(
             _WLF_SHOP_NAMES[kind],
-            topic='Cinnamon Adventures: temporary server-wide merchant, permanent for story finishers.',
-            overwrites={guild.default_role: discord.PermissionOverwrite(view_channel=False)},
-            reason='Cinnamon merchant discovered')
-    # Retire the old shared Treasure Hunter role's blanket access; story unlocks are merchant-specific now.
-    legacy_role = discord.utils.get(guild.roles, name=_WLF_TREASURE_ROLE)
-    if legacy_role:
-        legacy = channel.overwrites_for(legacy_role)
-        if legacy.view_channel is not False or legacy.send_messages is not False:
-            legacy.view_channel = False
-            legacy.send_messages = False
-            await channel.set_permissions(legacy_role, overwrite=legacy, reason='Retire shared merchant access role')
-    live = _wlf_active(guild.id, kind)
+            topic='Cinnamon Fishing: permanent public merchant shop.',
+            overwrites={guild.default_role: discord.PermissionOverwrite(view_channel=True)},
+            reason='Create permanent public fishing merchant')
     everyone = channel.overwrites_for(guild.default_role)
-    if everyone.view_channel is not live:
-        everyone.view_channel = live
-        await channel.set_permissions(guild.default_role, overwrite=everyone, reason='Adventure merchant timed access')
-    _wlf_window(guild.id, kind)['channel_id'] = channel.id
+    if everyone.view_channel is not True:
+        everyone.view_channel = True
+        await channel.set_permissions(
+            guild.default_role, overwrite=everyone,
+            reason='Keep fishing merchant permanently public')
+    window = _wlf_window(guild.id, kind)
+    window.update({'manual_public': True, 'ends_at': 0, 'finder_id': None, 'closed_notice': True})
+    window['channel_id'] = channel.id
     return channel
-
 
 async def _wlf_award_story_access(interaction, kind='bait', guild_id=None):
     """Grant permanent access only to the merchant unlocked by this story (server or DM interaction)."""
@@ -288,8 +278,7 @@ class _WLFShopPanel(discord.ui.View):
 async def _wlf_purchase(interaction, kind, item, quantity=1):
     """One purchase path for slash commands, catalog buttons, and shop buttons.
 
-    10% of a sale is newly credited to the discoverer ONLY when bought from
-    that merchant's channel while its two-hour window is active.
+    Merchant access is permanent and purchases have no finder commission.
     """
     if not interaction.guild:
         return 'Use this in a server.'
@@ -302,45 +291,27 @@ async def _wlf_purchase(interaction, kind, item, quantity=1):
                 p['rod'] = item['id']
                 await bd_save_data()
                 return f'🎣 Equipped **{item["name"]}** (already owned).'
-            if not _wlf_merchant_open(g, kind, u):
-                return '🔒 Find the Rod Merchant, or complete the School Incident story for permanent access.'
             quantity = 1
-        elif item['id'] != 'normal' and not _wlf_merchant_open(g, kind, u):
-            return '🔒 Find the Bait Merchant, or complete The Treasure Worth Billions for permanent access.'
         cost = _cm_price(g, u, item['id'], item['price']) * quantity
         balance = economy_balance(g, u)
         if balance < cost:
             return f'🌿 **{item["name"]}** costs {cost:,} Catnip; you have {balance:,}.'
-        window = _wlf_window(g, kind)
-        finder = int(window.get('finder_id', 0) or 0)
-        shop_channel = _wlf_channel(interaction.guild, kind)
-        eligible = (cost > 0 and _wlf_active(g,kind) and finder > 0
-                    and finder != u and shop_channel is not None
-                    and interaction.channel_id == shop_channel.id)
-        commission = cost // 10 if eligible else 0
         economy_balances[(g,u)] = balance - cost
         if kind == 'rod':
             p['rods'].append(item['id'])
             p['rod'] = item['id']
         else:
             p['bait'][item['id']] = int(p['bait'].get(item['id'],0)) + quantity
-        if commission:
-            economy_balances[(g,finder)] = economy_balance(g,finder) + commission
         await bd_save_data()
         try:
-            await economy_log(g, title='🛒 Adventure merchant purchase', fields=[
+            await economy_log(g, title='🛒 Fishing merchant purchase', fields=[
                 ('Member ID', u), ('Item', item['name']), ('Quantity', quantity),
-                ('Cost', cost), ('Balance after', economy_balances[(g,u)]),
-                ('Finder commission recipient', finder if commission else 'None'),
-                ('Finder bonus Catnip', commission)])
+                ('Cost', cost), ('Balance after', economy_balances[(g,u)])])
         except Exception:
-            log.exception('Adventure merchant sale saved but economy log failed')
+            log.exception('Fishing purchase saved but economy log failed')
         text = f'✅ Purchased **{quantity} × {item["name"]}** for **{cost:,} Catnip**.'
-        if commission:
-            text += f' 🐾 The shop discoverer earned **{commission:,} Catnip** (10% bonus).'
         await _cp_react(interaction.guild, interaction.user, interaction.channel, "big_purchase", value=cost)
         return text
-
 
 def _wlf_npc_role(guild, name):
     return discord.utils.get(guild.roles, name=name)
@@ -433,18 +404,17 @@ async def _wlf_shop_ready():
         for kind in _WLF_MERCHANTS:
             bot.add_view(_WLFShopPanel(kind))
         bot._wlf_persistent_views_added = True
-    if not getattr(bot, '_wlf_shop_reaper_running', False):
-        bot._wlf_shop_reaper_running = True
-        asyncio.create_task(_wlf_expire_shops())
-    # Restore visibility at startup; a timed window may have expired while offline.
+    # Create or repair both permanent public shops on startup.
     for guild in bot.guilds:
         for kind in _WLF_MERCHANTS:
-            if _wlf_channel(guild, kind):
-                try:
-                    await _wlf_refresh_channel(guild, kind)
-                except (discord.HTTPException, PermissionError) as exc:
-                    log.warning('Adventure shop restore failed (%s/%s): %s', guild.id, kind, exc)
-
+            try:
+                await _wlf_refresh_channel(guild, kind)
+            except (discord.HTTPException, PermissionError) as exc:
+                log.warning('Fishing merchant setup failed (%s/%s): %s', guild.id, kind, exc)
+        try:
+            await bd_save_data()
+        except Exception:
+            log.exception('Could not persist permanent fishing merchant settings')
 
 async def _wlf_expire_shops():
     try:
@@ -766,27 +736,19 @@ async def fishing_inventory(interaction: discord.Interaction):
     await interaction.response.send_message(embed=e, ephemeral=True)
 
 
-@_wlf_group.command(name='merchants', description='See which two-hour merchant shops are open and who found them')
+@_wlf_group.command(name='merchants', description='View the two permanent public fishing merchants')
 @app_commands.guild_only()
 async def fishing_merchants(interaction: discord.Interaction):
     guild = interaction.guild
-    lines=[]
+    lines = []
     for kind, name in _WLF_MERCHANTS.items():
-        window=_wlf_window(guild.id,kind)
-        if _wlf_active(guild.id,kind):
-            left=max(0,int(window['ends_at']-_wlf_time.time()))
-            ch=_wlf_channel(guild,kind)
-            lines.append(f'🏪 **{name}** — OPEN for {left//60}m {left%60}s • '+(ch.mention if ch else 'Channel unavailable'))
-        elif _wlf_story_complete(guild.id,interaction.user.id):
-            ch=_wlf_channel(guild,kind)
-            lines.append(f'🏅 **{name}** — permanently unlocked for you • '+(ch.mention if ch else 'Ask an admin to check channels'))
-        else:
-            lines.append(f'🔒 **{name}** — closed until the next discovery')
-    await interaction.response.send_message(embed=_wlf_embed('🏪 Adventure Merchant Watch',
-        '\n'.join(lines)+'\n\nA lucky `/adventure gather` or story encounter can open a shop server-wide for 2 hours. '
-        'The discoverer receives 10% of other people’s purchases **inside that shop channel**. '
-        'Finish the Cinnamon story to access both shops permanently.', interaction=interaction),ephemeral=True)
-
+        channel = _wlf_channel(guild, kind)
+        lines.append(f'🏪 **{name}** — permanently open to everyone • ' +
+                     (channel.mention if channel else 'Channel will be created when Cinnamon has Manage Channels.'))
+    await interaction.response.send_message(
+        embed=_wlf_embed('🏪 Fishing Merchants', '\n'.join(lines) +
+                         '\n\nBoth shops are always available. No discovery or story completion is required.',
+                         interaction=interaction), ephemeral=True)
 
 async def _wlf_rod_autocomplete(interaction: discord.Interaction, current: str):
     return [app_commands.Choice(name=r['name'], value=r['id']) for r in _WLF_RODS if current.casefold() in r['name'].casefold() or current.casefold() in r['id']][:25]
