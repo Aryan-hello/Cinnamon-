@@ -425,7 +425,8 @@ _wlf_group = app_commands.Group(name='fishing', description='Cinnamon Adventures
 async def fishing_merchant_access(interaction: discord.Interaction,
                                   merchant: app_commands.Choice[str],
                                   access: app_commands.Choice[str], announce: bool = False):
-    if not interaction.user.guild_permissions.administrator:
+    perms = interaction.user.guild_permissions
+    if not perms.administrator:
         return await interaction.response.send_message("🐈 Only server Administrators can repair merchant channels.", ephemeral=True)
     kind = merchant.value
     if kind not in _WLF_MERCHANTS or access.value != "public":
