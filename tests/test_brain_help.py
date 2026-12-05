@@ -147,9 +147,11 @@ class FeatureHelpTests(unittest.TestCase):
     def test_fishing_uses_current_commands(self):
         reply = answer_help("Cinnamon, how do I fish?", self.catalog)
         self.assertIn("starter rod and 10 bait", reply)
-        for path in ("/fishing start", "/fishing cast", "/fishing journal", "/fishing sell", "/fishing travel"):
+        for path in ("/fishing start", "/fishing cast", "/fishing book", "/fishing sell", "/fishing travel"):
             self.assertIn(path, self.catalog)
             self.assertIn(path, reply)
+        self.assertNotIn("/fishing journal", self.catalog)
+        self.assertNotIn("/fishing set-title", self.catalog)
 
     def test_recall_is_recovery_not_member_memory_and_is_not_executed(self):
         reply = answer_help("what does /recall do?", self.catalog)
