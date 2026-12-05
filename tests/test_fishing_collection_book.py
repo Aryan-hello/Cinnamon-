@@ -112,6 +112,8 @@ class FishingCollectionBookTests(unittest.TestCase):
         source = FISHING.read_text(encoding="utf-8")
         self.assertIn("class _WLFCollectionBookView", source)
         self.assertIn("name='journal', description='Open your Fishing Collection Book'", source)
+        self.assertIn("name='book', description='Open your Fishing Collection Book'", source)
+        self.assertIn("name='set-title'", source)
         self.assertIn("Regional completion", source)
         self.assertIn("First discovery:", source)
 
