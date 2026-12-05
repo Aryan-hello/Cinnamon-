@@ -1,10 +1,12 @@
 """Dashboard expansion regression checks."""
 from pathlib import Path
+import ast
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DASHBOARD = ROOT / "dashboard.py"
 RUNTIME = ROOT / "cinnamon_modules" / "dashboard_runtime.py"
+ECONOMY = ROOT / "cinnamon_modules" / "economy.py"
 
 
 class DashboardExpansionTests(unittest.TestCase):
@@ -12,6 +14,7 @@ class DashboardExpansionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = DASHBOARD.read_text(encoding="utf-8")
         cls.runtime = RUNTIME.read_text(encoding="utf-8")
+        cls.economy = ECONOMY.read_text(encoding="utf-8")
 
     def test_companion_page_is_registered_and_reads_persistent_profiles(self):
         self.assertIn("def _companions(guild, state):", self.source)
@@ -33,6 +36,31 @@ class DashboardExpansionTests(unittest.TestCase):
         self.assertIn("CinnamonVerificationView", self.runtime)
         self.assertIn("antispam_enabled", self.source)
         self.assertIn("antinuke_enabled", self.source)
+
+    def test_gag_service_item_toggle_sets_shop_and_ticket_metadata(self):
+        self.assertIn("name='grow_a_garden_service'", self.source)
+        self.assertIn("item.get('category') == 'grow_a_garden'", self.source)
+        self.assertIn("item.get('service_type') == 'grow_a_garden'", self.source)
+        self.assertIn('v.get("category") == "grow_a_garden"', self.economy)
+
+        tree = ast.parse(self.source)
+        helper = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_apply_gag_service_item_flag"
+        )
+        namespace = {}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        apply_flag = namespace["_apply_gag_service_item_flag"]
+
+        item = {"category": "General"}
+        apply_flag(item, True, "Materials")
+        self.assertEqual(item["category"], "grow_a_garden")
+        self.assertEqual(item["service_type"], "grow_a_garden")
+
+        apply_flag(item, False, "Materials")
+        self.assertEqual(item["category"], "Materials")
+        self.assertNotIn("service_type", item)
 
     def test_community_dashboard_can_create_and_close_existing_polls(self):
         self.assertIn("community_poll_create", self.source)
