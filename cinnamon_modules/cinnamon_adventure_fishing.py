@@ -416,58 +416,33 @@ async def adventure_bait_catalog(interaction: discord.Interaction):
 _wlf_group = app_commands.Group(name='fishing', description='Cinnamon Adventures fishing game')
 
 
-@_wlf_group.command(name="merchant-access", description="Staff: reveal or hide a fishing merchant safely")
+@_wlf_group.command(name="merchant-access", description="Staff: repair a permanent public fishing merchant")
 @app_commands.choices(
     merchant=[app_commands.Choice(name="Fishing Rod Merchant", value="rod"),
               app_commands.Choice(name="Fishing Bait Merchant", value="bait")],
-    access=[app_commands.Choice(name="Open for 2 hours", value="two_hours"),
-            app_commands.Choice(name="Keep public until staff closes", value="public"),
-            app_commands.Choice(name="Close to visitors", value="private")])
+    access=[app_commands.Choice(name="Permanently public", value="public")])
 @app_commands.guild_only()
 async def fishing_merchant_access(interaction: discord.Interaction,
                                   merchant: app_commands.Choice[str],
                                   access: app_commands.Choice[str], announce: bool = False):
-    perms = interaction.user.guild_permissions
-    if not perms.administrator:
-        return await interaction.response.send_message(
-            "🐈 Only server Administrators can change shop visibility.", ephemeral=True)
-    kind, action = merchant.value, access.value
-    if kind not in _WLF_MERCHANTS or action not in ("two_hours", "public", "private"):
-        return await interaction.response.send_message("Invalid merchant selection.", ephemeral=True)
+    if not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("🐈 Only server Administrators can repair merchant channels.", ephemeral=True)
+    kind = merchant.value
+    if kind not in _WLF_MERCHANTS or access.value != "public":
+        return await interaction.response.send_message("Both fishing merchants must remain public.", ephemeral=True)
     await interaction.response.defer(ephemeral=True)
-    window = _wlf_server(interaction.guild.id).setdefault("merchant_windows", {}).setdefault(kind, {})
-    before = dict(window)
-    window.update({"finder_id": None, "manual_public": action == "public",
-                   "ends_at": _wlf_time.time() + _WLF_SHOP_SECONDS if action == "two_hours" else 0,
-                   "closed_notice": action == "private"})
     try:
         channel = await _wlf_refresh_channel(interaction.guild, kind)
         await bd_save_data()
     except (discord.HTTPException, PermissionError, AttributeError) as exc:
-        window.clear()
-        window.update(before)
-        return await interaction.followup.send(f"❌ Could not update the merchant channel: {str(exc)[:300]}", ephemeral=True)
-    state = ("Private" if action == "private" else
-             "Open for two hours" if action == "two_hours" else "Public until a staff member closes it")
-    await send_log(interaction.guild.id, title="🏪 Adventure merchant visibility changed", category="stuff",
+        return await interaction.followup.send(f"❌ Could not repair the public merchant channel: {str(exc)[:300]}", ephemeral=True)
+    await send_log(interaction.guild.id, title="🏪 Fishing merchant channel repaired", category="stuff",
                    fields=[("Member", f"{interaction.user} ({interaction.user.id})"),
-                           ("Merchant", _WLF_MERCHANTS[kind]), ("Mode", state),
-                           ("Channel", channel.mention), ("Finder commission", "None (staff opened)")])
-    if action != "private":
-        role = discord.utils.get(interaction.guild.roles, name=_WLF_MERCHANTS[kind])
-        line = f"🐈 **{_WLF_MERCHANTS[kind]}** is {state.lower()}! Shop at {channel.mention}."
-        if action == "two_hours":
-            line += f" Closes <t:{int(window['ends_at'])}:R>."
-        if announce:
-            line = (role.mention + " " if role else "") + line
-        try:
-            await channel.send(line, view=_WLFShopPanel(kind),
-                allowed_mentions=discord.AllowedMentions(users=False,
-                    roles=[role] if announce and role else [], everyone=False))
-        except discord.HTTPException:
-            pass
-    await interaction.followup.send(f"✅ {merchant.name}: **{state}**. {channel.mention}", ephemeral=True)
-
+                           ("Merchant", _WLF_MERCHANTS[kind]), ("Access", "Permanently public"),
+                           ("Channel", channel.mention)])
+    if announce:
+        await channel.send(f"🐈 **{_WLF_MERCHANTS[kind]}** is available to everyone: {channel.mention}.")
+    await interaction.followup.send(f"✅ {merchant.name} is permanently public. {channel.mention}", ephemeral=True)
 
 @_wlf_group.command(name='start', description='Get your starter rod and 10 bait; see how fishing works')
 @app_commands.guild_only()
@@ -477,7 +452,7 @@ async def fishing_start(interaction: discord.Interaction):
     e = _wlf_embed('🎣 Welcome to Cinnamon Fishing',
         '**Starter gear:** Woodland Rod + 10 Normal Bait\n'
         f'**Location:** {_wlf_area(p["area"])[1]}\n\n'
-        'Use `/fishing cast` to catch fish, `/adventure gather` to find new areas and merchants, '
+        'Use `/fishing cast` to catch fish, `/adventure gather` to discover new fishing areas, '
         '`/fishing journal` to view discoveries, `/fishing sell` for Catnip, and `/fishing travel` to change areas. '
         'Gather permanently unlocks new areas at a 12% chance.', interaction=interaction)
     await interaction.response.send_message(embed=e, ephemeral=True)
@@ -697,7 +672,7 @@ async def _wlf_bait_autocomplete(interaction: discord.Interaction, current: str)
     return [app_commands.Choice(name=b['name'], value=b['id']) for b in _WLF_BAIT if current.casefold() in b['name'].casefold() or current.casefold() in b['id']][:25]
 
 
-@_wlf_group.command(name='buy-rod', description='Buy a fishing rod from an open or permanent merchant')
+@_wlf_group.command(name='buy-rod', description='Buy a fishing rod from the permanent public merchant')
 @app_commands.autocomplete(rod=_wlf_rod_autocomplete)
 @app_commands.guild_only()
 async def fishing_buy_rod(interaction: discord.Interaction, rod: str):
@@ -722,7 +697,7 @@ async def fishing_equip(interaction: discord.Interaction, rod: str):
     await interaction.response.send_message(f'🎣 Equipped **{item["name"]}**!', ephemeral=True)
 
 
-@_wlf_group.command(name='buy-bait', description='Buy bait from an open or permanent merchant')
+@_wlf_group.command(name='buy-bait', description='Buy bait from the permanent public merchant')
 @app_commands.autocomplete(bait=_wlf_bait_autocomplete)
 @app_commands.guild_only()
 async def fishing_buy_bait(interaction: discord.Interaction, bait: str, quantity: app_commands.Range[int,1,100]=10):
