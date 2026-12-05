@@ -354,49 +354,8 @@ def _wlf_roll(rarity_bonus):
 
 
 async def _wlf_attempt_merchant(guild, *, finder=None, announce_channel=None, chance=.12):
-    """A discovery opens a two-hour server-wide shop; re-discovery after expiry
-    rotates the commission beneficiary. Failures leave the shop locked.
-    """
-    if finder is None:
-        return ''
-    options = [kind for kind in _WLF_MERCHANTS if not _wlf_active(guild.id, kind)]
-    if not options or _wlf_random.random() >= chance:
-        return ''
-    kind = _wlf_random.choice(options)
-    now = _wlf_time.time()
-    window = _wlf_server(guild.id).setdefault('merchant_windows', {}).setdefault(kind, {})
-    old = dict(window)
-    window.update({'finder_id': finder.id, 'ends_at': now + _WLF_SHOP_SECONDS, 'started_at': now, 'closed_notice': False})
-    try:
-        role = await _wlf_ensure_role(guild, _WLF_MERCHANTS[kind])
-        ch = await _wlf_refresh_channel(guild, kind)
-        await bd_save_data()
-        mention = role.mention if role else _WLF_MERCHANTS[kind]
-        await ch.send(f'🐈 **CINNAMON NEWS!** {mention} has been discovered by {finder.mention}! '
-                      f'The shop is open for **2 hours** to the entire server. '
-                      f'Use the button below to shop. The finder earns **10% of purchases made '
-                      f'by other people in this channel** before closing.',
-                      view=_WLFShopPanel(kind),
-                      allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False))
-        if announce_channel and announce_channel.id != ch.id:
-            try:
-                await announce_channel.send(f'📣 **Cinnamon announces a discovery!** {finder.mention} found '
-                    f'**{_WLF_MERCHANTS[kind]}**! The entire server can visit {ch.mention} for **2 hours**. '
-                    'The finder earns **10%** of other customers’ purchases in that channel!',
-                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
-            except discord.HTTPException:
-                pass
-        return f'\n🏪 **SERVER-WIDE DISCOVERY!** Visit {ch.mention}. You receive 10% of other players’ purchases in that shop for **2 hours**!'
-    except (discord.HTTPException, PermissionError, AttributeError) as exc:
-        window.clear()
-        window.update(old)
-        try:
-            await _wlf_refresh_channel(guild, kind)  # Undo public access if announcing failed.
-        except (discord.HTTPException, PermissionError):
-            pass
-        log.warning('Adventure merchant discovery could not open shop: %s', exc)
-        return f'\n⚠️ Merchant sighted, but Cinnamon cannot open the shop: {str(exc)[:150]}. An admin should check Manage Channels / Manage Roles.'
-
+    """Compatibility no-op: merchants no longer require discovery or commissions."""
+    return ''
 
 @bot.listen('on_ready')
 async def _wlf_shop_ready():
@@ -415,26 +374,6 @@ async def _wlf_shop_ready():
             await bd_save_data()
         except Exception:
             log.exception('Could not persist permanent fishing merchant settings')
-
-async def _wlf_expire_shops():
-    try:
-        while not bot.is_closed():
-            for guild in bot.guilds:
-                for kind in _WLF_MERCHANTS:
-                    rec = _wlf_window(guild.id, kind)
-                    expires = float(rec.get('ends_at', 0))
-                    if expires and expires <= _wlf_time.time() and not rec.get('closed_notice'):
-                        try:
-                            ch = await _wlf_refresh_channel(guild, kind)
-                            rec['closed_notice'] = True
-                            await bd_save_data()
-                            await ch.send('🐈 The merchant packed up! Shop closed to visitors. '
-                                          'Treasure Hunters who finished the story can still shop here forever.')
-                        except (discord.HTTPException, PermissionError) as exc:
-                            log.warning('Could not close shop %s/%s: %s',guild.id,kind,exc)
-            await asyncio.sleep(60)
-    finally:
-        bot._wlf_shop_reaper_running = False
 
 
 
