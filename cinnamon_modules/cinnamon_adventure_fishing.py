@@ -309,6 +309,7 @@ class _WLFCollectionBookView(discord.ui.View):
                 f'**Personal best:** {biggest_text}\n'
                 f'**Rarest catch:** {rarest_text}\n\n'
                 f'**Collection badges:** {", ".join(badges[-12:]) if badges else "No badges yet"}\n'
+                f'**Equipped title:** {player.get("active_collection_title", "None")}\n'
                 f'**Unlocked titles:** {", ".join(player.get("collection_titles", [])[-10:]) or "No titles yet"}'
             )
             embed = _wlf_embed("📖 Fishing Collection Book", description)
@@ -867,6 +868,39 @@ async def fishing_journal(interaction: discord.Interaction):
     _wlf_collection_data(player)
     view = _WLFCollectionBookView(interaction.guild.id, interaction.user.id)
     await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
+
+@_wlf_group.command(name='book', description='Open your Fishing Collection Book')
+@app_commands.guild_only()
+async def fishing_collection_book(interaction: discord.Interaction):
+    player = _wlf_player(interaction.guild.id, interaction.user.id)
+    _wlf_collection_data(player)
+    view = _WLFCollectionBookView(interaction.guild.id, interaction.user.id)
+    await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
+
+
+async def _wlf_collection_title_autocomplete(interaction: discord.Interaction, current: str):
+    if not interaction.guild:
+        return []
+    player = _wlf_player(interaction.guild.id, interaction.user.id)
+    return [
+        app_commands.Choice(name=title[:100], value=title)
+        for title in player.get("collection_titles", [])
+        if current.casefold() in title.casefold()
+    ][:25]
+
+
+@_wlf_group.command(name='set-title', description='Equip a title unlocked in your Fishing Collection Book')
+@app_commands.autocomplete(title=_wlf_collection_title_autocomplete)
+@app_commands.guild_only()
+async def fishing_set_collection_title(interaction: discord.Interaction, title: str):
+    player = _wlf_player(interaction.guild.id, interaction.user.id)
+    if title not in player.get("collection_titles", []):
+        return await interaction.response.send_message(
+            "You have not unlocked that fishing title yet. Check /fishing book.", ephemeral=True)
+    player["active_collection_title"] = title
+    await bd_save_data()
+    await interaction.response.send_message(
+        f"🏅 Your fishing title is now **{title}**.", ephemeral=True)
 
 
 @_wlf_group.command(name='inventory', description='View your caught fish and bait')
