@@ -200,6 +200,7 @@ def _wlf_record_catch(guild_id, user_id, fish_key, count=1, *, bait=None, rod=No
         }
 
     unique_count = len({key for key in player.get("seen", []) if key in _WLF_FISH})
+    milestone_unlocks = []
     for threshold, badge, title in _WLF_COLLECTION_MILESTONES:
         milestone_id = f"species_{threshold}"
         if unique_count >= threshold and milestone_id not in book["milestones_claimed"]:
@@ -209,6 +210,7 @@ def _wlf_record_catch(guild_id, user_id, fish_key, count=1, *, bait=None, rod=No
             player.setdefault("collection_titles", [])
             if title not in player["collection_titles"]:
                 player["collection_titles"].append(title)
+            milestone_unlocks.append(title)
 
     regional_unlocks = []
     for area in _WLF_AREAS:
@@ -220,6 +222,10 @@ def _wlf_record_catch(guild_id, user_id, fish_key, count=1, *, bait=None, rod=No
                 badge = f"{area[1]} Keeper"
                 if badge not in book["badges"]:
                     book["badges"].append(badge)
+                player.setdefault("collection_titles", [])
+                regional_title = f"{area[1]} Angler"
+                if regional_title not in player["collection_titles"]:
+                    player["collection_titles"].append(regional_title)
                 regional_unlocks.append(badge)
 
     return {
@@ -227,6 +233,7 @@ def _wlf_record_catch(guild_id, user_id, fish_key, count=1, *, bait=None, rod=No
         "weights": weights,
         "biggest_weight": best_weight,
         "unique_count": unique_count,
+        "milestone_unlocks": milestone_unlocks,
         "regional_unlocks": regional_unlocks,
     }
 
@@ -301,7 +308,8 @@ class _WLFCollectionBookView(discord.ui.View):
                 f'**Regions completed:** {regions_done}/6\n\n'
                 f'**Personal best:** {biggest_text}\n'
                 f'**Rarest catch:** {rarest_text}\n\n'
-                f'**Collection badges:** {", ".join(badges[-12:]) if badges else "No badges yet"}'
+                f'**Collection badges:** {", ".join(badges[-12:]) if badges else "No badges yet"}\n'
+                f'**Unlocked titles:** {", ".join(player.get("collection_titles", [])[-10:]) or "No titles yet"}'
             )
             embed = _wlf_embed("📖 Fishing Collection Book", description)
             embed.set_footer(text="Choose a region below to see every species, including undiscovered fish.")
