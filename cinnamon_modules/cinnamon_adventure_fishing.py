@@ -90,6 +90,235 @@ def _wlf_player(guild_id, user_id):
     return p
 
 
+# --- Fishing Collection Book -------------------------------------------------
+_WLF_WEIGHT_RANGES_KG = {
+    "Common": (0.20, 2.50),
+    "Uncommon": (0.50, 5.00),
+    "Rare": (1.00, 12.00),
+    "Epic": (3.00, 25.00),
+    "Legendary": (8.00, 60.00),
+    "Mythical": (20.00, 180.00),
+}
+_WLF_COLLECTION_MILESTONES = (
+    (1, "First Cast", "First Catcher"),
+    (6, "Local Regular", "Local Legend"),
+    (12, "Waters Wanderer", "Waters Wanderer"),
+    (18, "Deepwater Hunter", "Deepwater Hunter"),
+    (24, "Rarity Seeker", "Rarity Seeker"),
+    (30, "Master Angler", "Master Angler"),
+    (36, "The Complete Angler", "The Complete Angler"),
+)
+
+
+def _wlf_roll_weight(fish_key):
+    fish = _WLF_FISH[fish_key]
+    low, high = _WLF_WEIGHT_RANGES_KG[fish["rarity"]]
+    return round(_wlf_random.uniform(low, high), 2)
+
+
+def _wlf_collection_data(player):
+    """Return the persisted book and safely seed species known before the upgrade."""
+    book = player.setdefault("collection_book", {})
+    species = book.setdefault("species", {})
+    if not book.get("legacy_seeded"):
+        # Old saves tracked discoveries and current inventory, but not lifetime
+        # catches or weights. Preserve known species without inventing dates.
+        for key in player.get("seen", []):
+            if key not in _WLF_FISH:
+                continue
+            owned = max(0, int(player.get("fish", {}).get(key, 0)))
+            species.setdefault(key, {
+                "first_discovered_at": None,
+                "first_discovery_known": False,
+                "catches": owned,
+                "biggest_kg": None,
+                "biggest_at": None,
+            })
+        book["legacy_seeded"] = True
+    book.setdefault("total_catches", sum(max(0, int(v.get("catches", 0))) for v in species.values()))
+    book.setdefault("biggest_catch", None)
+    book.setdefault("rarest_catch", None)
+    book.setdefault("milestones_claimed", [])
+    book.setdefault("badges", [])
+    book.setdefault("regional_milestones", [])
+    return book
+
+
+def _wlf_record_catch(guild_id, user_id, fish_key, count=1, *, bait=None, rod=None):
+    """Record lifetime catches, weights, first discovery, records and book rewards."""
+    if fish_key not in _WLF_FISH:
+        return None
+    player = _wlf_player(guild_id, user_id)
+    book = _wlf_collection_data(player)
+    fish = _WLF_FISH[fish_key]
+    now = int(_wlf_time.time())
+    count = max(1, int(count))
+    record = book["species"].get(fish_key)
+    is_new = record is None and fish_key not in player.get("seen", [])
+    if record is None:
+        record = {
+            "first_discovered_at": now if is_new else None,
+            "first_discovery_known": bool(is_new),
+            "catches": 0,
+            "biggest_kg": None,
+            "biggest_at": None,
+        }
+        book["species"][fish_key] = record
+    if fish_key not in player.setdefault("seen", []):
+        player["seen"].append(fish_key)
+        is_new = True
+        if record.get("first_discovered_at") is None:
+            record["first_discovered_at"] = now
+            record["first_discovery_known"] = True
+
+    weights = [_wlf_roll_weight(fish_key) for _ in range(count)]
+    record["catches"] = max(0, int(record.get("catches", 0))) + count
+    book["total_catches"] = max(0, int(book.get("total_catches", 0))) + count
+    best_weight = max(weights)
+    previous_biggest = record.get("biggest_kg")
+    if previous_biggest is None or best_weight > float(previous_biggest):
+        record["biggest_kg"] = best_weight
+        record["biggest_at"] = now
+
+    biggest = book.get("biggest_catch")
+    if biggest is None or best_weight > float(biggest.get("weight_kg", 0)):
+        book["biggest_catch"] = {
+            "fish_key": fish_key, "weight_kg": best_weight, "caught_at": now,
+            "bait": bait, "rod": rod,
+        }
+
+    rarity_rank = _WLF_RARITIES.index(fish["rarity"])
+    rarest = book.get("rarest_catch")
+    old_rank = (_WLF_RARITIES.index(_WLF_FISH[rarest["fish_key"]]["rarity"])
+                if rarest and rarest.get("fish_key") in _WLF_FISH else -1)
+    if rarest is None or rarity_rank > old_rank or (
+        rarity_rank == old_rank and best_weight > float(rarest.get("weight_kg", 0))
+    ):
+        book["rarest_catch"] = {
+            "fish_key": fish_key, "weight_kg": best_weight, "caught_at": now,
+            "bait": bait, "rod": rod,
+        }
+
+    unique_count = len({key for key in player.get("seen", []) if key in _WLF_FISH})
+    for threshold, badge, title in _WLF_COLLECTION_MILESTONES:
+        milestone_id = f"species_{threshold}"
+        if unique_count >= threshold and milestone_id not in book["milestones_claimed"]:
+            book["milestones_claimed"].append(milestone_id)
+            if badge not in book["badges"]:
+                book["badges"].append(badge)
+            player.setdefault("collection_titles", [])
+            if title not in player["collection_titles"]:
+                player["collection_titles"].append(title)
+
+    regional_unlocks = []
+    for area in _WLF_AREAS:
+        area_species = [key for key, entry in _WLF_FISH.items() if entry["area"] == area[0]]
+        if all(key in player["seen"] for key in area_species):
+            milestone_id = f"region_{area[0]}"
+            if milestone_id not in book["regional_milestones"]:
+                book["regional_milestones"].append(milestone_id)
+                badge = f"{area[1]} Keeper"
+                if badge not in book["badges"]:
+                    book["badges"].append(badge)
+                regional_unlocks.append(badge)
+
+    return {
+        "is_new": is_new,
+        "weights": weights,
+        "biggest_weight": best_weight,
+        "unique_count": unique_count,
+        "regional_unlocks": regional_unlocks,
+    }
+
+
+def _wlf_collection_region_lines(player, area):
+    book = _wlf_collection_data(player)
+    lines = []
+    for key, fish in _WLF_FISH.items():
+        if fish["area"] != area[0]:
+            continue
+        record = book["species"].get(key, {})
+        discovered = key in player.get("seen", [])
+        catches = max(0, int(record.get("catches", 0)))
+        biggest = record.get("biggest_kg")
+        first = record.get("first_discovered_at")
+        if first:
+            first_text = _wlf_time.strftime("%d %b %Y", _wlf_time.gmtime(int(first)))
+        elif discovered:
+            first_text = "Discovered before the book upgrade"
+        else:
+            first_text = "Not discovered"
+        line = (f'{"✅" if discovered else "🔒"} **{fish["name"]}** · {fish["rarity"]}')
+        if discovered:
+            line += f'\n   Caught: {catches} · Biggest: {f"{float(biggest):.2f} kg" if biggest is not None else "Not recorded"}'
+            line += f'\n   First discovery: {first_text}'
+        lines.append(line)
+    return "\n".join(lines)
+
+
+class _WLFCollectionBookView(discord.ui.View):
+    def __init__(self, guild_id, user_id):
+        super().__init__(timeout=180)
+        self.guild_id = guild_id
+        self.user_id = user_id
+        self.page = "overview"
+        options = [discord.SelectOption(label="Book overview", value="overview")]
+        options.extend(discord.SelectOption(label=area[1], value=area[0]) for area in _WLF_AREAS)
+        select = discord.ui.Select(placeholder="Browse a fishing region", options=options, row=0)
+        select.callback = self.select_page
+        self.add_item(select)
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
+            await interaction.response.send_message("This collection book belongs to another angler.", ephemeral=True)
+            return False
+        return True
+
+    async def select_page(self, interaction):
+        self.page = interaction.data["values"][0]
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    def render(self):
+        player = _wlf_player(self.guild_id, self.user_id)
+        book = _wlf_collection_data(player)
+        unique = len({key for key in player.get("seen", []) if key in _WLF_FISH})
+        total = max(0, int(book.get("total_catches", 0)))
+        if self.page == "overview":
+            biggest = book.get("biggest_catch")
+            rarest = book.get("rarest_catch")
+            regions_done = sum(
+                all(key in player.get("seen", []) for key, fish in _WLF_FISH.items() if fish["area"] == area[0])
+                for area in _WLF_AREAS
+            )
+            biggest_text = (f'**{_WLF_FISH[biggest["fish_key"]]["name"]}** · {biggest["weight_kg"]:.2f} kg'
+                            if biggest and biggest.get("fish_key") in _WLF_FISH else "No measured catch yet")
+            rarest_text = (f'**{_WLF_FISH[rarest["fish_key"]]["name"]}** · {_WLF_FISH[rarest["fish_key"]]["rarity"]} · {rarest["weight_kg"]:.2f} kg'
+                           if rarest and rarest.get("fish_key") in _WLF_FISH else "No rare-catch record yet")
+            badges = book.get("badges", [])
+            description = (
+                f'**Species discovered:** {unique}/36 ({unique / 36 * 100:.1f}%)\n'
+                f'**Recorded catches:** {total:,}\n'
+                f'**Regions completed:** {regions_done}/6\n\n'
+                f'**Personal best:** {biggest_text}\n'
+                f'**Rarest catch:** {rarest_text}\n\n'
+                f'**Collection badges:** {", ".join(badges[-12:]) if badges else "No badges yet"}'
+            )
+            embed = _wlf_embed("📖 Fishing Collection Book", description)
+            embed.set_footer(text="Choose a region below to see every species, including undiscovered fish.")
+            return embed
+        area = _wlf_area(self.page)
+        discovered = sum(1 for key, fish in _WLF_FISH.items()
+                         if fish["area"] == area[0] and key in player.get("seen", []))
+        catches = sum(int(book["species"].get(key, {}).get("catches", 0))
+                      for key, fish in _WLF_FISH.items() if fish["area"] == area[0])
+        description = (f'**Regional completion:** {discovered}/6 ({discovered / 6 * 100:.1f}%)\n'
+                       f'**Recorded regional catches:** {catches:,}\n\n'
+                       + _wlf_collection_region_lines(player, area))
+        embed = _wlf_embed(f'🗺️ {area[1]} Collection', description)
+        embed.set_footer(text="Your discoveries and catch records are saved to your fishing profile.")
+        return embed
+
+
 
 _WLF_TREASURE_CHEST_TIERS = {
     "common": {"label": "Common", "emoji": "🟫", "weight": 72, "catnip": (100, 250), "bait": "normal"},
@@ -623,16 +852,13 @@ async def fishing_travel(interaction: discord.Interaction, location: str):
     await interaction.response.send_message(embed=_wlf_embed('🗺️ Fishing Location Updated', f'Now fishing at **{area[1]}**! Each area has its own six fish.', interaction=interaction))
 
 
-@_wlf_group.command(name='journal', description='View all your discovered fish and progress')
+@_wlf_group.command(name='journal', description='Open your Fishing Collection Book')
 @app_commands.guild_only()
 async def fishing_journal(interaction: discord.Interaction):
-    p = _wlf_player(interaction.guild.id, interaction.user.id)
-    viewed = len(set(p['seen']))
-    lines = []
-    for area in _WLF_AREAS:
-        discovered = [f['name'] for key, f in _WLF_FISH.items() if key in p['seen'] and f['area'] == area[0]]
-        lines.append(f'**{area[1]}** — {len(discovered)}/6\n' + (', '.join(discovered) if discovered else 'Not caught yet'))
-    await interaction.response.send_message(embed=_wlf_embed(f'📖 Fishing Journal • {viewed}/36', '\n\n'.join(lines), interaction=interaction), ephemeral=True)
+    player = _wlf_player(interaction.guild.id, interaction.user.id)
+    _wlf_collection_data(player)
+    view = _WLFCollectionBookView(interaction.guild.id, interaction.user.id)
+    await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
 
 
 @_wlf_group.command(name='inventory', description='View your caught fish and bait')
