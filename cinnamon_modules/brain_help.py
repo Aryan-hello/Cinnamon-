@@ -166,9 +166,10 @@ def _feature_answer(topic: str, catalog: Mapping[str, CommandGuide], timezone_la
         paths = ("/quests daily", "/quests weekly", "/quests progress")
     elif topic == "fishing":
         body = ("Start fishing to receive your starter rod and 10 bait, then cast to play the "
-                "interactive fishing sequence. Your journal tracks catches; you can sell fish "
+                "interactive fishing sequence. Use the Fishing Collection Book menu to browse "
+                "regional discoveries and manage your collection title; you can also sell fish "
                 "and explore other areas.")
-        paths = ("/fishing start", "/fishing cast", "/fishing journal", "/fishing sell", "/fishing travel")
+        paths = ("/fishing start", "/fishing cast", "/fishing book", "/fishing sell", "/fishing travel")
     elif topic == "stories":
         body = ("You choose the route through Cinnamon's authored interactive adventure. "
                 "Open the story menu to start or continue; chat replies don't decide story outcomes.")
