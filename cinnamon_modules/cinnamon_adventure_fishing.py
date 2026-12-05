@@ -6,6 +6,7 @@ inside advanced_features_data by the existing bd_save_data implementation.
 """
 import random as _wlf_random
 import time as _wlf_time
+import copy as _wlf_copy
 import math as _wlf_math
 
 _WLF_AREAS = (
@@ -89,6 +90,405 @@ def _wlf_player(guild_id, user_id):
     return p
 
 
+# --- Fishing Collection Book -------------------------------------------------
+_WLF_WEIGHT_RANGES_KG = {
+    "Common": (0.20, 2.50),
+    "Uncommon": (0.50, 5.00),
+    "Rare": (1.00, 12.00),
+    "Epic": (3.00, 25.00),
+    "Legendary": (8.00, 60.00),
+    "Mythical": (20.00, 180.00),
+}
+_WLF_COLLECTION_MILESTONES = (
+    (1, "First Cast", "First Catcher"),
+    (6, "Local Regular", "Local Legend"),
+    (12, "Waters Wanderer", "Waters Wanderer"),
+    (18, "Deepwater Hunter", "Deepwater Hunter"),
+    (24, "Rarity Seeker", "Rarity Seeker"),
+    (30, "Master Angler", "Master Angler"),
+    (36, "The Complete Angler", "The Complete Angler"),
+)
+
+
+def _wlf_roll_weight(fish_key):
+    fish = _WLF_FISH[fish_key]
+    low, high = _WLF_WEIGHT_RANGES_KG[fish["rarity"]]
+    return round(_wlf_random.uniform(low, high), 2)
+
+
+def _wlf_collection_data(player):
+    """Return the persisted book and safely seed species known before the upgrade."""
+    book = player.setdefault("collection_book", {})
+    species = book.setdefault("species", {})
+    if not book.get("legacy_seeded"):
+        # Old saves tracked discoveries and current inventory, but not lifetime
+        # catches or weights. Preserve known species without inventing dates.
+        for key in player.get("seen", []):
+            if key not in _WLF_FISH:
+                continue
+            owned = max(0, int(player.get("fish", {}).get(key, 0)))
+            species.setdefault(key, {
+                "first_discovered_at": None,
+                "first_discovery_known": False,
+                "catches": owned,
+                "biggest_kg": None,
+                "biggest_at": None,
+            })
+        book["legacy_seeded"] = True
+    book.setdefault("total_catches", sum(max(0, int(v.get("catches", 0))) for v in species.values()))
+    book.setdefault("biggest_catch", None)
+    book.setdefault("rarest_catch", None)
+    book.setdefault("milestones_claimed", [])
+    book.setdefault("badges", [])
+    book.setdefault("regional_milestones", [])
+    return book
+
+
+def _wlf_record_catch(guild_id, user_id, fish_key, count=1, *, bait=None, rod=None):
+    """Record lifetime catches, weights, first discovery, records and book rewards."""
+    if fish_key not in _WLF_FISH:
+        return None
+    player = _wlf_player(guild_id, user_id)
+    book = _wlf_collection_data(player)
+    fish = _WLF_FISH[fish_key]
+    now = int(_wlf_time.time())
+    count = max(1, int(count))
+    record = book["species"].get(fish_key)
+    is_new = record is None and fish_key not in player.get("seen", [])
+    if record is None:
+        record = {
+            "first_discovered_at": now if is_new else None,
+            "first_discovery_known": bool(is_new),
+            "catches": 0,
+            "biggest_kg": None,
+            "biggest_at": None,
+        }
+        book["species"][fish_key] = record
+    if fish_key not in player.setdefault("seen", []):
+        player["seen"].append(fish_key)
+        is_new = True
+        if record.get("first_discovered_at") is None:
+            record["first_discovered_at"] = now
+            record["first_discovery_known"] = True
+
+    weights = [_wlf_roll_weight(fish_key) for _ in range(count)]
+    record["catches"] = max(0, int(record.get("catches", 0))) + count
+    book["total_catches"] = max(0, int(book.get("total_catches", 0))) + count
+    best_weight = max(weights)
+    previous_biggest = record.get("biggest_kg")
+    if previous_biggest is None or best_weight > float(previous_biggest):
+        record["biggest_kg"] = best_weight
+        record["biggest_at"] = now
+
+    biggest = book.get("biggest_catch")
+    if biggest is None or best_weight > float(biggest.get("weight_kg", 0)):
+        book["biggest_catch"] = {
+            "fish_key": fish_key, "weight_kg": best_weight, "caught_at": now,
+            "bait": bait, "rod": rod,
+        }
+
+    rarity_rank = _WLF_RARITIES.index(fish["rarity"])
+    rarest = book.get("rarest_catch")
+    old_rank = (_WLF_RARITIES.index(_WLF_FISH[rarest["fish_key"]]["rarity"])
+                if rarest and rarest.get("fish_key") in _WLF_FISH else -1)
+    if rarest is None or rarity_rank > old_rank or (
+        rarity_rank == old_rank and best_weight > float(rarest.get("weight_kg", 0))
+    ):
+        book["rarest_catch"] = {
+            "fish_key": fish_key, "weight_kg": best_weight, "caught_at": now,
+            "bait": bait, "rod": rod,
+        }
+
+    unique_count = len({key for key in player.get("seen", []) if key in _WLF_FISH})
+    milestone_unlocks = []
+    for threshold, badge, title in _WLF_COLLECTION_MILESTONES:
+        milestone_id = f"species_{threshold}"
+        if unique_count >= threshold and milestone_id not in book["milestones_claimed"]:
+            book["milestones_claimed"].append(milestone_id)
+            if badge not in book["badges"]:
+                book["badges"].append(badge)
+            player.setdefault("collection_titles", [])
+            if title not in player["collection_titles"]:
+                player["collection_titles"].append(title)
+            milestone_unlocks.append(title)
+
+    regional_unlocks = []
+    for area in _WLF_AREAS:
+        area_species = [key for key, entry in _WLF_FISH.items() if entry["area"] == area[0]]
+        if all(key in player["seen"] for key in area_species):
+            milestone_id = f"region_{area[0]}"
+            if milestone_id not in book["regional_milestones"]:
+                book["regional_milestones"].append(milestone_id)
+                badge = f"{area[1]} Keeper"
+                if badge not in book["badges"]:
+                    book["badges"].append(badge)
+                player.setdefault("collection_titles", [])
+                regional_title = f"{area[1]} Angler"
+                if regional_title not in player["collection_titles"]:
+                    player["collection_titles"].append(regional_title)
+                regional_unlocks.append(badge)
+
+    return {
+        "is_new": is_new,
+        "weights": weights,
+        "biggest_weight": best_weight,
+        "unique_count": unique_count,
+        "milestone_unlocks": milestone_unlocks,
+        "regional_unlocks": regional_unlocks,
+    }
+
+
+def _wlf_collection_region_lines(player, area):
+    book = _wlf_collection_data(player)
+    lines = []
+    for key, fish in _WLF_FISH.items():
+        if fish["area"] != area[0]:
+            continue
+        record = book["species"].get(key, {})
+        discovered = key in player.get("seen", [])
+        catches = max(0, int(record.get("catches", 0)))
+        biggest = record.get("biggest_kg")
+        first = record.get("first_discovered_at")
+        if first:
+            first_text = _wlf_time.strftime("%d %b %Y", _wlf_time.gmtime(int(first)))
+        elif discovered:
+            first_text = "Discovered before the book upgrade"
+        else:
+            first_text = "Not discovered"
+        line = (f'{"✅" if discovered else "🔒"} **{fish["name"]}** · {fish["rarity"]}')
+        if discovered:
+            line += f'\n   Caught: {catches} · Biggest: {f"{float(biggest):.2f} kg" if biggest is not None else "Not recorded"}'
+            line += f'\n   First discovery: {first_text}'
+        lines.append(line)
+    return "\n".join(lines)
+
+
+class _WLFCollectionBookView(discord.ui.View):
+    """One entry point for the book, regional journal and title management."""
+    def __init__(self, guild_id, user_id):
+        super().__init__(timeout=180)
+        self.guild_id = guild_id
+        self.user_id = user_id
+        self.page = "home"
+        self.configure()
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.user_id or not interaction.guild or interaction.guild.id != self.guild_id:
+            await interaction.response.send_message("This collection book belongs to another angler.", ephemeral=True)
+            return False
+        return True
+
+    def configure(self):
+        self.clear_items()
+        player = _wlf_player(self.guild_id, self.user_id)
+        if self.page == "home":
+            options = [
+                discord.SelectOption(label="Book overview", value="home", description="View your collection progress"),
+                discord.SelectOption(label="Browse fishing journal", value="journal", description="Open the six regional fish lists"),
+                discord.SelectOption(label="Manage collection title", value="titles", description="Equip or remove an unlocked title"),
+            ]
+            select = discord.ui.Select(placeholder="Choose a Fishing Book menu", options=options, row=0)
+        elif self.page == "journal":
+            options = [discord.SelectOption(label="Back to book menu", value="home")]
+            options.extend(
+                discord.SelectOption(label=area[1], value=area[0])
+                for area in _WLF_AREAS
+            )
+            select = discord.ui.Select(placeholder="Choose a fishing region", options=options, row=0)
+        elif self.page == "titles":
+            options = [discord.SelectOption(label="Back to book menu", value="home")]
+            if player.get("active_collection_title"):
+                options.append(discord.SelectOption(label="Remove equipped title", value="clear_title"))
+            options.extend(
+                discord.SelectOption(
+                    label=title[:100], value=title,
+                    description="Currently equipped" if title == player.get("active_collection_title") else "Select to equip"
+                )
+                for title in player.get("collection_titles", [])[:23]
+            )
+            select = discord.ui.Select(
+                placeholder="Choose a title to equip or remove", options=options, row=0
+            )
+        else:
+            # The regional detail page keeps the region picker available.
+            options = [discord.SelectOption(label="Back to book menu", value="home")]
+            options.extend(discord.SelectOption(label=area[1], value=area[0]) for area in _WLF_AREAS)
+            select = discord.ui.Select(placeholder="Switch fishing region", options=options, row=0)
+        select.callback = self.select_page
+        self.add_item(select)
+
+    async def select_page(self, interaction):
+        choice = interaction.data["values"][0]
+        if choice == "home":
+            self.page = "home"
+        elif choice == "journal":
+            self.page = "journal"
+        elif choice == "titles":
+            self.page = "titles"
+        elif self.page == "titles":
+            player = _wlf_player(self.guild_id, self.user_id)
+            if choice == "clear_title":
+                player.pop("active_collection_title", None)
+                await bd_save_data()
+            elif choice in player.get("collection_titles", []):
+                player["active_collection_title"] = choice
+                await bd_save_data()
+            else:
+                return await interaction.response.send_message(
+                    "That title is not unlocked in your Fishing Collection Book.", ephemeral=True)
+        else:
+            if any(area[0] == choice for area in _WLF_AREAS):
+                self.page = "journal_region"
+                self.region = choice
+            else:
+                self.page = "journal"
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    def render(self):
+        player = _wlf_player(self.guild_id, self.user_id)
+        book = _wlf_collection_data(player)
+        unique = len({key for key in player.get("seen", []) if key in _WLF_FISH})
+        total = max(0, int(book.get("total_catches", 0)))
+        if self.page == "home":
+            biggest = book.get("biggest_catch")
+            rarest = book.get("rarest_catch")
+            regions_done = sum(
+                all(key in player.get("seen", []) for key, fish in _WLF_FISH.items() if fish["area"] == area[0])
+                for area in _WLF_AREAS
+            )
+            biggest_text = (f'**{_WLF_FISH[biggest["fish_key"]]["name"]}** · {biggest["weight_kg"]:.2f} kg'
+                            if biggest and biggest.get("fish_key") in _WLF_FISH else "No measured catch yet")
+            rarest_text = (f'**{_WLF_FISH[rarest["fish_key"]]["name"]}** · {_WLF_FISH[rarest["fish_key"]]["rarity"]} · {rarest["weight_kg"]:.2f} kg'
+                           if rarest and rarest.get("fish_key") in _WLF_FISH else "No rare-catch record yet")
+            badges = book.get("badges", [])
+            description = (
+                f'**Species discovered:** {unique}/36 ({unique / 36 * 100:.1f}%)\n'
+                f'**Recorded catches:** {total:,}\n'
+                f'**Regions completed:** {regions_done}/6\n\n'
+                f'**Personal best:** {biggest_text}\n'
+                f'**Rarest catch:** {rarest_text}\n\n'
+                f'**Collection badges:** {", ".join(badges[-12:]) if badges else "No badges yet"}\n'
+                f'**Equipped title:** {player.get("active_collection_title", "None")}\n'
+                f'**Unlocked titles:** {", ".join(player.get("collection_titles", [])[-10:]) or "No titles yet"}'
+            )
+            embed = _wlf_embed("📖 Fishing Collection Book", description)
+            embed.set_footer(text="Use the menu below to browse your journal or manage your collection title.")
+            return embed
+        if self.page == "journal":
+            embed = _wlf_embed(
+                "📚 Fishing Journal",
+                "Choose one of the six regions from the menu below to browse its fish, discoveries and catch records."
+            )
+            embed.set_footer(text="Your journal is organised by fishing region.")
+            return embed
+        if self.page == "titles":
+            titles = player.get("collection_titles", [])
+            active = player.get("active_collection_title")
+            description = (
+                f"**Currently equipped:** {active or 'None'}\n\n"
+                + ("**Unlocked titles:**\n" + "\n".join(f"🏅 {title}" for title in titles)
+                   if titles else "You have not unlocked any collection titles yet. Discover more fish to earn them.")
+                + "\n\nChoose a title below to equip it."
+            )
+            embed = _wlf_embed("🏅 Collection Title Manager", description)
+            embed.set_footer(text="Titles are cosmetic and can be changed at any time.")
+            return embed
+
+        area = _wlf_area(self.region)
+        discovered = sum(1 for key, fish in _WLF_FISH.items()
+                         if fish["area"] == area[0] and key in player.get("seen", []))
+        catches = sum(int(book["species"].get(key, {}).get("catches", 0))
+                      for key, fish in _WLF_FISH.items() if fish["area"] == area[0])
+        description = (f'**Regional completion:** {discovered}/6 ({discovered / 6 * 100:.1f}%)\n'
+                       f'**Recorded regional catches:** {catches:,}\n\n'
+                       + _wlf_collection_region_lines(player, area))
+        embed = _wlf_embed(f'🗺️ {area[1]} Collection', description)
+        embed.set_footer(text="Choose another region or return to the book menu below.")
+        return embed
+
+
+_WLF_TREASURE_CHEST_TIERS = {
+    "common": {"label": "Common", "emoji": "🟫", "weight": 72, "catnip": (100, 250), "bait": "normal"},
+    "rare": {"label": "Rare", "emoji": "🟦", "weight": 20, "catnip": (250, 600), "bait": "glow"},
+    "epic": {"label": "Epic", "emoji": "🟪", "weight": 7, "catnip": (600, 1200), "bait": "tide"},
+    "legendary": {"label": "Legendary", "emoji": "🟨", "weight": 1, "catnip": (1200, 2500), "bait": "moon"},
+}
+_WLF_TREASURE_COLLECTIBLES = {
+    "common": "Old Coin", "rare": "Pearl Fragment",
+    "epic": "Ancient Scale", "legendary": "Abyssal Pearl",
+}
+
+def _wlf_roll_treasure_chest(guild_id, user_id):
+    """Roll a bonus chest on a successful catch; Kraken adds up to five points."""
+    chance = 0.01
+    pet_fn = globals().get("_collectible_pet_ability")
+    pet = pet_fn(guild_id, user_id) if callable(pet_fn) else {}
+    if pet.get("ability") == "treasure_hunter":
+        chance += float(pet.get("value", 0.0))
+    if _wlf_random.random() >= min(0.10, max(0.0, chance)):
+        return None
+    keys = list(_WLF_TREASURE_CHEST_TIERS)
+    tier = _wlf_random.choices(keys, weights=[_WLF_TREASURE_CHEST_TIERS[k]["weight"] for k in keys], k=1)[0]
+    chests = _wlf_player(guild_id, user_id).setdefault("treasure_chests", {})
+    chests[tier] = int(chests.get(tier, 0)) + 1
+    return tier
+
+async def _wlf_open_treasure_chests(guild_id, user_id, tier, quantity=1):
+    """Open owned fishing chests with wallet and inventory rollback on save failure."""
+    if tier not in _WLF_TREASURE_CHEST_TIERS:
+        return False, "Unknown chest tier.", []
+    gid, uid = int(guild_id), int(user_id)
+    lock = _CINNAMON_SHOP_LOCKS.setdefault((gid, uid), asyncio.Lock())
+    async with lock:
+        player = _wlf_player(gid, uid)
+        chests = player.setdefault("treasure_chests", {})
+        owned = max(0, int(chests.get(tier, 0)))
+        qty = max(1, min(10, int(quantity)))
+        if owned < qty:
+            return False, f"You own {owned} {tier.title()} chests; you need {qty}.", []
+        before_player = _wlf_copy.deepcopy(player)
+        balance_key = (gid, uid)
+        had_balance = balance_key in economy_balances
+        before_balance = economy_balances.get(balance_key)
+        results, total_catnip = [], 0
+        for _ in range(qty):
+            cfg = _WLF_TREASURE_CHEST_TIERS[tier]
+            outcome = _wlf_random.choices(("catnip", "bait", "collectible"), weights=(65, 25, 10), k=1)[0]
+            if outcome == "catnip":
+                amount = _wlf_random.randint(*cfg["catnip"])
+                total_catnip += amount
+                results.append(f"🌿 +{amount:,} Catnip")
+            elif outcome == "bait":
+                amount = _wlf_random.randint(2, 4) if tier == "common" else _wlf_random.randint(1, 3)
+                bait_id = cfg["bait"]
+                player.setdefault("bait", {})[bait_id] = int(player["bait"].get(bait_id, 0)) + amount
+                bait_name = next((b["name"] for b in _WLF_BAIT if b["id"] == bait_id), bait_id.title())
+                results.append(f"🪱 {amount}× {bait_name}")
+            else:
+                collectible = _WLF_TREASURE_COLLECTIBLES[tier]
+                items = player.setdefault("treasure_items", {})
+                items[collectible] = int(items.get(collectible, 0)) + 1
+                results.append(f"💎 {collectible}")
+        chests[tier] = owned - qty
+        if chests[tier] <= 0:
+            chests.pop(tier, None)
+        if total_catnip:
+            economy_balances[balance_key] = economy_balance(gid, uid) + total_catnip
+        try:
+            saved = await bd_save_data()
+        except Exception:
+            saved = False
+        if not saved:
+            player.clear()
+            player.update(before_player)
+            if had_balance:
+                economy_balances[balance_key] = before_balance
+            else:
+                economy_balances.pop(balance_key, None)
+            return False, "Cinnamon couldn't save the chest opening; your chests and rewards were restored.", []
+        return True, f"Opened {qty} {tier.title()} chest(s).", results
+
 def _wlf_area(area_id):
     return next((a for a in _WLF_AREAS if a[0] == area_id), _WLF_AREAS[0])
 
@@ -116,14 +516,13 @@ def _wlf_window(guild_id, kind):
 
 
 def _wlf_active(guild_id, kind):
-    window = _wlf_window(guild_id, kind)
-    return bool(window.get('manual_public', False) or
-                float(window.get('ends_at', 0)) > _wlf_time.time())
+    """Both fishing merchants are permanent public shops."""
+    return True
 
 
 def _wlf_merchant_open(guild_id, kind, user_id=None):
-    return _wlf_active(guild_id, kind) or (user_id is not None and _wlf_story_complete(guild_id, user_id, kind))
-
+    """Shop access is public and never depends on story completion."""
+    return True
 
 def _wlf_channel(guild, kind):
     raw = _wlf_window(guild.id, kind)
@@ -142,35 +541,26 @@ async def _wlf_ensure_role(guild, name):
 
 
 async def _wlf_refresh_channel(guild, kind):
-    """Create once, then alter @everyone visibility according to the current timer.
-
-    Finished-story role is permanently allowed to see it, regardless of the window.
-    """
+    """Create or repair a merchant channel and keep it visible to everyone."""
     if not (guild.me and guild.me.guild_permissions.manage_channels):
-        raise PermissionError('Cinnamon needs Manage Channels to open merchant shops.')
+        raise PermissionError('Cinnamon needs Manage Channels to create public fishing shops.')
     channel = _wlf_channel(guild, kind)
     if channel is None:
         channel = await guild.create_text_channel(
             _WLF_SHOP_NAMES[kind],
-            topic='Cinnamon Adventures: temporary server-wide merchant, permanent for story finishers.',
-            overwrites={guild.default_role: discord.PermissionOverwrite(view_channel=False)},
-            reason='Cinnamon merchant discovered')
-    # Retire the old shared Treasure Hunter role's blanket access; story unlocks are merchant-specific now.
-    legacy_role = discord.utils.get(guild.roles, name=_WLF_TREASURE_ROLE)
-    if legacy_role:
-        legacy = channel.overwrites_for(legacy_role)
-        if legacy.view_channel is not False or legacy.send_messages is not False:
-            legacy.view_channel = False
-            legacy.send_messages = False
-            await channel.set_permissions(legacy_role, overwrite=legacy, reason='Retire shared merchant access role')
-    live = _wlf_active(guild.id, kind)
+            topic='Cinnamon Fishing: permanent public merchant shop.',
+            overwrites={guild.default_role: discord.PermissionOverwrite(view_channel=True)},
+            reason='Create permanent public fishing merchant')
     everyone = channel.overwrites_for(guild.default_role)
-    if everyone.view_channel is not live:
-        everyone.view_channel = live
-        await channel.set_permissions(guild.default_role, overwrite=everyone, reason='Adventure merchant timed access')
-    _wlf_window(guild.id, kind)['channel_id'] = channel.id
+    if everyone.view_channel is not True:
+        everyone.view_channel = True
+        await channel.set_permissions(
+            guild.default_role, overwrite=everyone,
+            reason='Keep fishing merchant permanently public')
+    window = _wlf_window(guild.id, kind)
+    window.update({'manual_public': True, 'ends_at': 0, 'finder_id': None, 'closed_notice': True})
+    window['channel_id'] = channel.id
     return channel
-
 
 async def _wlf_award_story_access(interaction, kind='bait', guild_id=None):
     """Grant permanent access only to the merchant unlocked by this story (server or DM interaction)."""
@@ -205,8 +595,7 @@ class _WLFShopPanel(discord.ui.View):
 async def _wlf_purchase(interaction, kind, item, quantity=1):
     """One purchase path for slash commands, catalog buttons, and shop buttons.
 
-    10% of a sale is newly credited to the discoverer ONLY when bought from
-    that merchant's channel while its two-hour window is active.
+    Merchant access is permanent and purchases have no finder commission.
     """
     if not interaction.guild:
         return 'Use this in a server.'
@@ -219,45 +608,27 @@ async def _wlf_purchase(interaction, kind, item, quantity=1):
                 p['rod'] = item['id']
                 await bd_save_data()
                 return f'🎣 Equipped **{item["name"]}** (already owned).'
-            if not _wlf_merchant_open(g, kind, u):
-                return '🔒 Find the Rod Merchant, or complete the School Incident story for permanent access.'
             quantity = 1
-        elif item['id'] != 'normal' and not _wlf_merchant_open(g, kind, u):
-            return '🔒 Find the Bait Merchant, or complete The Treasure Worth Billions for permanent access.'
         cost = _cm_price(g, u, item['id'], item['price']) * quantity
         balance = economy_balance(g, u)
         if balance < cost:
             return f'🌿 **{item["name"]}** costs {cost:,} Catnip; you have {balance:,}.'
-        window = _wlf_window(g, kind)
-        finder = int(window.get('finder_id', 0) or 0)
-        shop_channel = _wlf_channel(interaction.guild, kind)
-        eligible = (cost > 0 and _wlf_active(g,kind) and finder > 0
-                    and finder != u and shop_channel is not None
-                    and interaction.channel_id == shop_channel.id)
-        commission = cost // 10 if eligible else 0
         economy_balances[(g,u)] = balance - cost
         if kind == 'rod':
             p['rods'].append(item['id'])
             p['rod'] = item['id']
         else:
             p['bait'][item['id']] = int(p['bait'].get(item['id'],0)) + quantity
-        if commission:
-            economy_balances[(g,finder)] = economy_balance(g,finder) + commission
         await bd_save_data()
         try:
-            await economy_log(g, title='🛒 Adventure merchant purchase', fields=[
+            await economy_log(g, title='🛒 Fishing merchant purchase', fields=[
                 ('Member ID', u), ('Item', item['name']), ('Quantity', quantity),
-                ('Cost', cost), ('Balance after', economy_balances[(g,u)]),
-                ('Finder commission recipient', finder if commission else 'None'),
-                ('Finder bonus Catnip', commission)])
+                ('Cost', cost), ('Balance after', economy_balances[(g,u)])])
         except Exception:
-            log.exception('Adventure merchant sale saved but economy log failed')
+            log.exception('Fishing purchase saved but economy log failed')
         text = f'✅ Purchased **{quantity} × {item["name"]}** for **{cost:,} Catnip**.'
-        if commission:
-            text += f' 🐾 The shop discoverer earned **{commission:,} Catnip** (10% bonus).'
         await _cp_react(interaction.guild, interaction.user, interaction.channel, "big_purchase", value=cost)
         return text
-
 
 def _wlf_npc_role(guild, name):
     return discord.utils.get(guild.roles, name=name)
@@ -300,49 +671,8 @@ def _wlf_roll(rarity_bonus):
 
 
 async def _wlf_attempt_merchant(guild, *, finder=None, announce_channel=None, chance=.12):
-    """A discovery opens a two-hour server-wide shop; re-discovery after expiry
-    rotates the commission beneficiary. Failures leave the shop locked.
-    """
-    if finder is None:
-        return ''
-    options = [kind for kind in _WLF_MERCHANTS if not _wlf_active(guild.id, kind)]
-    if not options or _wlf_random.random() >= chance:
-        return ''
-    kind = _wlf_random.choice(options)
-    now = _wlf_time.time()
-    window = _wlf_server(guild.id).setdefault('merchant_windows', {}).setdefault(kind, {})
-    old = dict(window)
-    window.update({'finder_id': finder.id, 'ends_at': now + _WLF_SHOP_SECONDS, 'started_at': now, 'closed_notice': False})
-    try:
-        role = await _wlf_ensure_role(guild, _WLF_MERCHANTS[kind])
-        ch = await _wlf_refresh_channel(guild, kind)
-        await bd_save_data()
-        mention = role.mention if role else _WLF_MERCHANTS[kind]
-        await ch.send(f'🐈 **CINNAMON NEWS!** {mention} has been discovered by {finder.mention}! '
-                      f'The shop is open for **2 hours** to the entire server. '
-                      f'Use the button below to shop. The finder earns **10% of purchases made '
-                      f'by other people in this channel** before closing.',
-                      view=_WLFShopPanel(kind),
-                      allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False))
-        if announce_channel and announce_channel.id != ch.id:
-            try:
-                await announce_channel.send(f'📣 **Cinnamon announces a discovery!** {finder.mention} found '
-                    f'**{_WLF_MERCHANTS[kind]}**! The entire server can visit {ch.mention} for **2 hours**. '
-                    'The finder earns **10%** of other customers’ purchases in that channel!',
-                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
-            except discord.HTTPException:
-                pass
-        return f'\n🏪 **SERVER-WIDE DISCOVERY!** Visit {ch.mention}. You receive 10% of other players’ purchases in that shop for **2 hours**!'
-    except (discord.HTTPException, PermissionError, AttributeError) as exc:
-        window.clear()
-        window.update(old)
-        try:
-            await _wlf_refresh_channel(guild, kind)  # Undo public access if announcing failed.
-        except (discord.HTTPException, PermissionError):
-            pass
-        log.warning('Adventure merchant discovery could not open shop: %s', exc)
-        return f'\n⚠️ Merchant sighted, but Cinnamon cannot open the shop: {str(exc)[:150]}. An admin should check Manage Channels / Manage Roles.'
-
+    """Compatibility no-op: merchants no longer require discovery or commissions."""
+    return ''
 
 @bot.listen('on_ready')
 async def _wlf_shop_ready():
@@ -350,38 +680,17 @@ async def _wlf_shop_ready():
         for kind in _WLF_MERCHANTS:
             bot.add_view(_WLFShopPanel(kind))
         bot._wlf_persistent_views_added = True
-    if not getattr(bot, '_wlf_shop_reaper_running', False):
-        bot._wlf_shop_reaper_running = True
-        asyncio.create_task(_wlf_expire_shops())
-    # Restore visibility at startup; a timed window may have expired while offline.
+    # Create or repair both permanent public shops on startup.
     for guild in bot.guilds:
         for kind in _WLF_MERCHANTS:
-            if _wlf_channel(guild, kind):
-                try:
-                    await _wlf_refresh_channel(guild, kind)
-                except (discord.HTTPException, PermissionError) as exc:
-                    log.warning('Adventure shop restore failed (%s/%s): %s', guild.id, kind, exc)
-
-
-async def _wlf_expire_shops():
-    try:
-        while not bot.is_closed():
-            for guild in bot.guilds:
-                for kind in _WLF_MERCHANTS:
-                    rec = _wlf_window(guild.id, kind)
-                    expires = float(rec.get('ends_at', 0))
-                    if expires and expires <= _wlf_time.time() and not rec.get('closed_notice'):
-                        try:
-                            ch = await _wlf_refresh_channel(guild, kind)
-                            rec['closed_notice'] = True
-                            await bd_save_data()
-                            await ch.send('🐈 The merchant packed up! Shop closed to visitors. '
-                                          'Treasure Hunters who finished the story can still shop here forever.')
-                        except (discord.HTTPException, PermissionError) as exc:
-                            log.warning('Could not close shop %s/%s: %s',guild.id,kind,exc)
-            await asyncio.sleep(60)
-    finally:
-        bot._wlf_shop_reaper_running = False
+            try:
+                await _wlf_refresh_channel(guild, kind)
+            except (discord.HTTPException, PermissionError) as exc:
+                log.warning('Fishing merchant setup failed (%s/%s): %s', guild.id, kind, exc)
+        try:
+            await bd_save_data()
+        except Exception:
+            log.exception('Could not persist permanent fishing merchant settings')
 
 
 
@@ -424,58 +733,34 @@ async def adventure_bait_catalog(interaction: discord.Interaction):
 _wlf_group = app_commands.Group(name='fishing', description='Cinnamon Adventures fishing game')
 
 
-@_wlf_group.command(name="merchant-access", description="Staff: reveal or hide a fishing merchant safely")
+@_wlf_group.command(name="merchant-access", description="Staff: repair a permanent public fishing merchant")
 @app_commands.choices(
     merchant=[app_commands.Choice(name="Fishing Rod Merchant", value="rod"),
               app_commands.Choice(name="Fishing Bait Merchant", value="bait")],
-    access=[app_commands.Choice(name="Open for 2 hours", value="two_hours"),
-            app_commands.Choice(name="Keep public until staff closes", value="public"),
-            app_commands.Choice(name="Close to visitors", value="private")])
+    access=[app_commands.Choice(name="Permanently public", value="public")])
 @app_commands.guild_only()
 async def fishing_merchant_access(interaction: discord.Interaction,
                                   merchant: app_commands.Choice[str],
                                   access: app_commands.Choice[str], announce: bool = False):
     perms = interaction.user.guild_permissions
     if not perms.administrator:
-        return await interaction.response.send_message(
-            "🐈 Only server Administrators can change shop visibility.", ephemeral=True)
-    kind, action = merchant.value, access.value
-    if kind not in _WLF_MERCHANTS or action not in ("two_hours", "public", "private"):
-        return await interaction.response.send_message("Invalid merchant selection.", ephemeral=True)
+        return await interaction.response.send_message("🐈 Only server Administrators can repair merchant channels.", ephemeral=True)
+    kind = merchant.value
+    if kind not in _WLF_MERCHANTS or access.value != "public":
+        return await interaction.response.send_message("Both fishing merchants must remain public.", ephemeral=True)
     await interaction.response.defer(ephemeral=True)
-    window = _wlf_server(interaction.guild.id).setdefault("merchant_windows", {}).setdefault(kind, {})
-    before = dict(window)
-    window.update({"finder_id": None, "manual_public": action == "public",
-                   "ends_at": _wlf_time.time() + _WLF_SHOP_SECONDS if action == "two_hours" else 0,
-                   "closed_notice": action == "private"})
     try:
         channel = await _wlf_refresh_channel(interaction.guild, kind)
         await bd_save_data()
     except (discord.HTTPException, PermissionError, AttributeError) as exc:
-        window.clear()
-        window.update(before)
-        return await interaction.followup.send(f"❌ Could not update the merchant channel: {str(exc)[:300]}", ephemeral=True)
-    state = ("Private" if action == "private" else
-             "Open for two hours" if action == "two_hours" else "Public until a staff member closes it")
-    await send_log(interaction.guild.id, title="🏪 Adventure merchant visibility changed", category="stuff",
+        return await interaction.followup.send(f"❌ Could not repair the public merchant channel: {str(exc)[:300]}", ephemeral=True)
+    await send_log(interaction.guild.id, title="🏪 Fishing merchant channel repaired", category="stuff",
                    fields=[("Member", f"{interaction.user} ({interaction.user.id})"),
-                           ("Merchant", _WLF_MERCHANTS[kind]), ("Mode", state),
-                           ("Channel", channel.mention), ("Finder commission", "None (staff opened)")])
-    if action != "private":
-        role = discord.utils.get(interaction.guild.roles, name=_WLF_MERCHANTS[kind])
-        line = f"🐈 **{_WLF_MERCHANTS[kind]}** is {state.lower()}! Shop at {channel.mention}."
-        if action == "two_hours":
-            line += f" Closes <t:{int(window['ends_at'])}:R>."
-        if announce:
-            line = (role.mention + " " if role else "") + line
-        try:
-            await channel.send(line, view=_WLFShopPanel(kind),
-                allowed_mentions=discord.AllowedMentions(users=False,
-                    roles=[role] if announce and role else [], everyone=False))
-        except discord.HTTPException:
-            pass
-    await interaction.followup.send(f"✅ {merchant.name}: **{state}**. {channel.mention}", ephemeral=True)
-
+                           ("Merchant", _WLF_MERCHANTS[kind]), ("Access", "Permanently public"),
+                           ("Channel", channel.mention)])
+    if announce:
+        await channel.send(f"🐈 **{_WLF_MERCHANTS[kind]}** is available to everyone: {channel.mention}.")
+    await interaction.followup.send(f"✅ {merchant.name} is permanently public. {channel.mention}", ephemeral=True)
 
 @_wlf_group.command(name='start', description='Get your starter rod and 10 bait; see how fishing works')
 @app_commands.guild_only()
@@ -485,8 +770,8 @@ async def fishing_start(interaction: discord.Interaction):
     e = _wlf_embed('🎣 Welcome to Cinnamon Fishing',
         '**Starter gear:** Woodland Rod + 10 Normal Bait\n'
         f'**Location:** {_wlf_area(p["area"])[1]}\n\n'
-        'Use `/fishing cast` to catch fish, `/adventure gather` to find new areas and merchants, '
-        '`/fishing journal` to view discoveries, `/fishing sell` for Catnip, and `/fishing travel` to change areas. '
+        'Use `/fishing cast` to catch fish, `/adventure gather` to discover new fishing areas, '
+        '`/fishing book` to view discoveries, `/fishing sell` for Catnip, and `/fishing travel` to change areas. '
         'Gather permanently unlocks new areas at a 12% chance.', interaction=interaction)
     await interaction.response.send_message(embed=e, ephemeral=True)
 
@@ -582,6 +867,7 @@ class _WLFReelView(discord.ui.View):
             fish = _WLF_FISH[fish_key]
             p["bait"][self.bait_id] -= 1
             p["fish"][fish_key] = int(p["fish"].get(fish_key, 0)) + 1
+            chest_tier = _wlf_roll_treasure_chest(self.guild_id, self.owner_id)
             new = fish_key not in p["seen"]
             if new:
                 p["seen"].append(fish_key)
@@ -598,7 +884,8 @@ class _WLFReelView(discord.ui.View):
                 f'**Region:** {_wlf_area(p["area"])[1]}\n'
                 f'**Gear:** {rod["name"]} · {bait["name"]}\n\n'
                 f'{quips.get(technique, quips["steady"])}' +
-                ('\n📖 **NEW JOURNAL ENTRY!**' if new else '') + extra)
+                ('\n📖 **NEW JOURNAL ENTRY!**' if new else '') +
+                (f"\n🎁 **{_WLF_TREASURE_CHEST_TIERS[chest_tier]['label']} Treasure Chest discovered!** Use /fishing chests to view it." if chest_tier else '') + extra)
         self.stop()
         await interaction.edit_original_response(embed=_wlf_embed("🏆 Fishing Catch!", desc, interaction=interaction), view=None)
         if fish["rarity"] in ("Legendary", "Mythical"):
@@ -653,16 +940,13 @@ async def fishing_travel(interaction: discord.Interaction, location: str):
     await interaction.response.send_message(embed=_wlf_embed('🗺️ Fishing Location Updated', f'Now fishing at **{area[1]}**! Each area has its own six fish.', interaction=interaction))
 
 
-@_wlf_group.command(name='journal', description='View all your discovered fish and progress')
+@_wlf_group.command(name='book', description='Open your Fishing Collection Book and its menus')
 @app_commands.guild_only()
-async def fishing_journal(interaction: discord.Interaction):
-    p = _wlf_player(interaction.guild.id, interaction.user.id)
-    viewed = len(set(p['seen']))
-    lines = []
-    for area in _WLF_AREAS:
-        discovered = [f['name'] for key, f in _WLF_FISH.items() if key in p['seen'] and f['area'] == area[0]]
-        lines.append(f'**{area[1]}** — {len(discovered)}/6\n' + (', '.join(discovered) if discovered else 'Not caught yet'))
-    await interaction.response.send_message(embed=_wlf_embed(f'📖 Fishing Journal • {viewed}/36', '\n\n'.join(lines), interaction=interaction), ephemeral=True)
+async def fishing_collection_book(interaction: discord.Interaction):
+    player = _wlf_player(interaction.guild.id, interaction.user.id)
+    _wlf_collection_data(player)
+    view = _WLFCollectionBookView(interaction.guild.id, interaction.user.id)
+    await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
 
 
 @_wlf_group.command(name='inventory', description='View your caught fish and bait')
@@ -681,27 +965,19 @@ async def fishing_inventory(interaction: discord.Interaction):
     await interaction.response.send_message(embed=e, ephemeral=True)
 
 
-@_wlf_group.command(name='merchants', description='See which two-hour merchant shops are open and who found them')
+@_wlf_group.command(name='merchants', description='View the two permanent public fishing merchants')
 @app_commands.guild_only()
 async def fishing_merchants(interaction: discord.Interaction):
     guild = interaction.guild
-    lines=[]
+    lines = []
     for kind, name in _WLF_MERCHANTS.items():
-        window=_wlf_window(guild.id,kind)
-        if _wlf_active(guild.id,kind):
-            left=max(0,int(window['ends_at']-_wlf_time.time()))
-            ch=_wlf_channel(guild,kind)
-            lines.append(f'🏪 **{name}** — OPEN for {left//60}m {left%60}s • '+(ch.mention if ch else 'Channel unavailable'))
-        elif _wlf_story_complete(guild.id,interaction.user.id):
-            ch=_wlf_channel(guild,kind)
-            lines.append(f'🏅 **{name}** — permanently unlocked for you • '+(ch.mention if ch else 'Ask an admin to check channels'))
-        else:
-            lines.append(f'🔒 **{name}** — closed until the next discovery')
-    await interaction.response.send_message(embed=_wlf_embed('🏪 Adventure Merchant Watch',
-        '\n'.join(lines)+'\n\nA lucky `/adventure gather` or story encounter can open a shop server-wide for 2 hours. '
-        'The discoverer receives 10% of other people’s purchases **inside that shop channel**. '
-        'Finish the Cinnamon story to access both shops permanently.', interaction=interaction),ephemeral=True)
-
+        channel = _wlf_channel(guild, kind)
+        lines.append(f'🏪 **{name}** — permanently open to everyone • ' +
+                     (channel.mention if channel else 'Channel will be created when Cinnamon has Manage Channels.'))
+    await interaction.response.send_message(
+        embed=_wlf_embed('🏪 Fishing Merchants', '\n'.join(lines) +
+                         '\n\nBoth shops are always available. No discovery or story completion is required.',
+                         interaction=interaction), ephemeral=True)
 
 async def _wlf_rod_autocomplete(interaction: discord.Interaction, current: str):
     return [app_commands.Choice(name=r['name'], value=r['id']) for r in _WLF_RODS if current.casefold() in r['name'].casefold() or current.casefold() in r['id']][:25]
@@ -711,7 +987,7 @@ async def _wlf_bait_autocomplete(interaction: discord.Interaction, current: str)
     return [app_commands.Choice(name=b['name'], value=b['id']) for b in _WLF_BAIT if current.casefold() in b['name'].casefold() or current.casefold() in b['id']][:25]
 
 
-@_wlf_group.command(name='buy-rod', description='Buy a fishing rod from an open or permanent merchant')
+@_wlf_group.command(name='buy-rod', description='Buy a fishing rod from the permanent public merchant')
 @app_commands.autocomplete(rod=_wlf_rod_autocomplete)
 @app_commands.guild_only()
 async def fishing_buy_rod(interaction: discord.Interaction, rod: str):
@@ -736,7 +1012,7 @@ async def fishing_equip(interaction: discord.Interaction, rod: str):
     await interaction.response.send_message(f'🎣 Equipped **{item["name"]}**!', ephemeral=True)
 
 
-@_wlf_group.command(name='buy-bait', description='Buy bait from an open or permanent merchant')
+@_wlf_group.command(name='buy-bait', description='Buy bait from the permanent public merchant')
 @app_commands.autocomplete(bait=_wlf_bait_autocomplete)
 @app_commands.guild_only()
 async def fishing_buy_bait(interaction: discord.Interaction, bait: str, quantity: app_commands.Range[int,1,100]=10):
@@ -768,13 +1044,27 @@ async def fishing_sell(interaction: discord.Interaction, fish: str, quantity: ap
     owned = int(p['fish'].get(key, 0))
     if owned < quantity:
         return await interaction.response.send_message(f'🐟 You have **{owned}× {_WLF_FISH[key]["name"]}**; cannot sell {quantity}.', ephemeral=True)
-    payout = quantity * _WLF_FISH[key]['value']
-    p['fish'][key] = owned - quantity
+    pet_fn = globals().get("_collectible_pet_ability")
+    pet = pet_fn(g,u) if callable(pet_fn) else {}
+    sale_quantity = quantity
+    returned = 0
+    if pet.get("ability") == "penguin":
+        # Independent return roll for every fish in the requested sale.
+        returned = sum(1 for _ in range(quantity) if random.random() < float(pet.get("secondary_value", 0.0)))
+        sale_quantity -= returned
+    payout = sale_quantity * _WLF_FISH[key]['value']
+    if pet.get("ability") == "fish_sale":
+        payout = int(payout * (1.0 + float(pet.get("value", 0.0))))
+    elif pet.get("ability") == "all_rewards":
+        bonus_fn = globals().get("collectible_pet_catnip_bonus")
+        if callable(bonus_fn):
+            payout = bonus_fn(g, u, payout)
+    p['fish'][key] = owned - sale_quantity
     before = economy_balance(g,u)
     economy_balances[(g,u)] = before + payout
     await bd_save_data()
-    await economy_log(g, title='🐟 Adventure fish sold', fields=[('Member ID', u), ('Fish', _WLF_FISH[key]['name']), ('Quantity', quantity), ('Catnip earned', payout), ('Balance before', before), ('Balance after', economy_balances[(g,u)])])
-    await interaction.response.send_message(f'🌿 Sold **{quantity} × {_WLF_FISH[key]["name"]}** for **{payout:,} Catnip**. New balance: **{economy_balances[(g,u)]:,}**.', ephemeral=True)
+    await economy_log(g, title='🐟 Adventure fish sold', fields=[('Member ID', u), ('Fish', _WLF_FISH[key]['name']), ('Quantity sold', sale_quantity), ('Quantity returned', returned), ('Catnip earned', payout), ('Balance before', before), ('Balance after', economy_balances[(g,u)])])
+    await interaction.response.send_message(f'🌿 Sold **{sale_quantity} × {_WLF_FISH[key]["name"]}** for **{payout:,} Catnip**. {returned} fish returned to your inventory. New balance: **{economy_balances[(g,u)]:,}**.', ephemeral=True)
 
 
 class _WLFRarity(discord.ui.Select):
@@ -894,6 +1184,40 @@ async def fishing_setup_roles(interaction: discord.Interaction):
 
 # Only one /fishing slash group. /adventure subgroup commands are appended to
 # the already registered /adventure group and will be synced on next startup.
+@_wlf_group.command(name="chests", description="View treasure chests found while fishing")
+@app_commands.guild_only()
+async def fishing_chests(interaction: discord.Interaction):
+    player = _wlf_player(interaction.guild.id, interaction.user.id)
+    chests = player.get("treasure_chests", {})
+    lines = [f"{cfg['emoji']} **{cfg['label']}**: {int(chests.get(key, 0))}"
+             for key, cfg in _WLF_TREASURE_CHEST_TIERS.items()]
+    items = player.get("treasure_items", {})
+    if items:
+        lines.append("\n**Treasure collection**")
+        lines.extend(f"💎 {name} ×{int(count)}" for name, count in sorted(items.items()) if int(count) > 0)
+    await interaction.response.send_message(
+        embed=_wlf_embed("🧰 Fishing Treasure Chests", "\n".join(lines) +
+                         "\n\nCatch fish for a chance to discover bonus chests. Use /fishing open-chest to open them."),
+        ephemeral=True)
+
+@_wlf_group.command(name="open-chest", description="Open one or more fishing treasure chests")
+@app_commands.guild_only()
+@app_commands.choices(tier=[
+    app_commands.Choice(name="Common", value="common"),
+    app_commands.Choice(name="Rare", value="rare"),
+    app_commands.Choice(name="Epic", value="epic"),
+    app_commands.Choice(name="Legendary", value="legendary"),
+])
+async def fishing_open_chest(interaction: discord.Interaction, tier: str, quantity: app_commands.Range[int, 1, 10] = 1):
+    await interaction.response.defer(ephemeral=True)
+    ok, message, rewards = await _wlf_open_treasure_chests(interaction.guild.id, interaction.user.id, tier, quantity)
+    if not ok:
+        return await interaction.followup.send(message, ephemeral=True)
+    await interaction.followup.send(
+        embed=_wlf_embed("🎁 Treasure Chest Opened", message + "\n\n" + "\n".join(rewards)),
+        ephemeral=True)
+
+
 bot.tree.add_command(_wlf_group)
 
 # /craft is a command group; repair_rod is its subcommand (not a separate root).
