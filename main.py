@@ -50,6 +50,11 @@ from google import genai
 from google.genai import types
 import aiohttp
 
+from cinnamon_modules.discord_resilience import (
+    discord_retry_delay,
+    is_permanent_discord_http_error,
+)
+
 from cinnamon_modules.brain_personalization import server_prompt_guidance as _cb_server_prompt_guidance
 from cinnamon_modules.brain_help import answer_help, build_command_catalog, feature_knowledge
 from cinnamon_modules.brain_kernel import build_context as build_brain_context, render_context as render_brain_context
@@ -520,16 +525,27 @@ for _cinnamon_module in _CINNAMON_MODULES:
 del _cinnamon_module
 
 async def _run_discord_safely():
-    """Log in to Discord without ever hammering it.
+    """Start Discord conservatively and respect server-provided rate limits.
 
-    Flask stays online the whole time. If login fails (e.g. HTTP 429 from
-    Cloudflare), wait a long, fixed time and then restart the whole process
-    (Render restarts it automatically). discord.py's HTTP session cannot be
-    reused after a failed login ("Session is closed"), so a fresh process is
-    the only reliable retry. Restarts are spaced RETRY_SECONDS apart, so Discord
-    sees at most one login attempt per interval.
+    A failed discord.py login closes its HTTP session, so a retry needs a fresh
+    process. We never retry permanent 4xx responses: repeating invalid requests
+    can worsen Discord's IP-level restrictions. For 429s, use Retry-After or
+    retry_after from Discord; Cloudflare blocks without metadata get a longer
+    cooldown. Flask remains available while the bot is offline.
     """
-    RETRY_SECONDS = int(os.environ.get("DISCORD_RETRY_SECONDS", "1800"))  # 30 min
+    def _retry_setting(name, default):
+        try:
+            return max(60, int(os.environ.get(name, str(default))))
+        except (TypeError, ValueError):
+            log.warning("Invalid %s value; using safe default %d seconds.", name, default)
+            return default
+
+    RETRY_SECONDS = _retry_setting("DISCORD_RETRY_SECONDS", 1800)
+    MAX_RETRY_SECONDS = max(
+        RETRY_SECONDS,
+        _retry_setting("DISCORD_RETRY_MAX_SECONDS", 86400),
+    )
+    retry_seconds = RETRY_SECONDS
 
     try:
         await bot.start(DISCORD_TOKEN, reconnect=True)
@@ -541,17 +557,44 @@ async def _run_discord_safely():
         log.error("Discord rejected the bot token (check DISCORD_TOKEN). Not retrying.")
         return
     except discord.HTTPException as exc:
+        status = getattr(exc, "status", 0)
         body = str(getattr(exc, "text", ""))[:200].replace("\n", " ")
-        log.warning(
-            "Discord login failed (HTTP %s). Response starts with: %r. "
-            "Restarting in %d seconds to try once more.",
-            getattr(exc, "status", "?"), body, RETRY_SECONDS,
-        )
+        response = getattr(exc, "response", None)
+        headers = getattr(response, "headers", {}) or {}
+        scope = headers.get("X-RateLimit-Scope", "unknown")
+        retry_header = headers.get("Retry-After")
+        if is_permanent_discord_http_error(exc):
+            log.error(
+                "Discord startup returned permanent HTTP %s (scope=%s). "
+                "Not retrying automatically; check token, permissions, and recent "
+                "Discord 401/403/404 logs to avoid repeated invalid requests. "
+                "Response starts with: %r",
+                status, scope, body,
+            )
+            return
+        if int(status or 0) == 429:
+            retry_seconds = discord_retry_delay(
+                exc, default=RETRY_SECONDS, max_delay=MAX_RETRY_SECONDS,
+            )
+            log.warning(
+                "Discord startup was rate-limited (HTTP 429, scope=%s, "
+                "Retry-After=%r). Response starts with: %r. "
+                "Waiting %d seconds before one fresh-process retry.",
+                scope, retry_header, body, retry_seconds,
+            )
+        else:
+            log.warning(
+                "Discord startup failed (HTTP %s). Response starts with: %r. "
+                "Retrying in %d seconds.",
+                status, body, retry_seconds,
+            )
     except Exception as exc:
-        log.warning("Discord startup error (%s: %s). Restarting in %d seconds.",
-                    type(exc).__name__, exc, RETRY_SECONDS)
+        log.warning(
+            "Discord startup error (%s: %s). Retrying in %d seconds.",
+            type(exc).__name__, exc, retry_seconds,
+        )
 
-    await asyncio.sleep(RETRY_SECONDS)
+    await asyncio.sleep(retry_seconds)
     log.warning("Restarting process for a clean Discord login attempt...")
     logging.shutdown()
     os._exit(1)
