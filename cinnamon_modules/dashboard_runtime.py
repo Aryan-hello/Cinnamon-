@@ -15,6 +15,12 @@ def home():
     return "Cinnamon is awake and purring. 🐾"
 
 
+@flask_app.get("/favicon.ico")
+def favicon():
+    """Browsers request this automatically; return an intentional empty icon."""
+    return "", 204
+
+
 def run_flask():
     port = int(os.environ.get("PORT", 8080))
     flask_app.run(host="0.0.0.0", port=port)
