@@ -108,6 +108,8 @@ async def check_runtime():
         with main.flask_app.test_client() as client:
             response = client.get("/")
             assert response.status_code == 200
+            favicon = client.get("/favicon.ico")
+            assert favicon.status_code == 204
     finally:
         await main.bot.close()
         main.gemini_client.close()
