@@ -532,10 +532,17 @@ async def _run_discord_safely():
     retry_after from Discord; Cloudflare blocks without metadata get a longer
     cooldown. Flask remains available while the bot is offline.
     """
-    RETRY_SECONDS = max(60, int(os.environ.get("DISCORD_RETRY_SECONDS", "1800")))
+    def _retry_setting(name, default):
+        try:
+            return max(60, int(os.environ.get(name, str(default))))
+        except (TypeError, ValueError):
+            log.warning("Invalid %s value; using safe default %d seconds.", name, default)
+            return default
+
+    RETRY_SECONDS = _retry_setting("DISCORD_RETRY_SECONDS", 1800)
     MAX_RETRY_SECONDS = max(
         RETRY_SECONDS,
-        int(os.environ.get("DISCORD_RETRY_MAX_SECONDS", "86400")),
+        _retry_setting("DISCORD_RETRY_MAX_SECONDS", 86400),
     )
     retry_seconds = RETRY_SECONDS
 
@@ -550,7 +557,7 @@ async def _run_discord_safely():
         return
     except discord.HTTPException as exc:
         status = getattr(exc, "status", 0)
-        body = str(getattr(exc, "text", ""))[:200].replace("\\n", " ")
+        body = str(getattr(exc, "text", ""))[:200].replace("\n", " ")
         response = getattr(exc, "response", None)
         headers = getattr(response, "headers", {}) or {}
         scope = headers.get("X-RateLimit-Scope", "unknown")
