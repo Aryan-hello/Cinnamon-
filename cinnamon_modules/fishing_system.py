@@ -42,21 +42,26 @@ for _rarity in _FISH_RARITIES:
             "weight_range": _FISH_WEIGHT_RANGES[_rarity],
         }
 
-# The four existing bait prices are approved. The two additional bait types
-# remain visible in the design data but unavailable until their prices/sources
-# are approved. Their fish eligibility is already represented for validation.
+# Six approved baits. Shop access and chest/quest sources are kept separate so
+# chest-only bait cannot accidentally be purchased from the merchant.
 _FISH_BAITS = {
-    "normal": {"name": "Normal Bait", "price": 10, "enabled": True,
+    "normal": {"name": "Normal Bait", "price": 10, "enabled": True, "shop": True,
+        "sources": ("Fishing Merchant",),
         "fish": ("Moss Minnow", "Sand Darter", "Stone Loach", "Fern Perch", "Willow Trout", "Relic Minnow", "Ancient Gar")},
-    "glow": {"name": "Glowworm Bait", "price": 35, "enabled": True,
+    "glow": {"name": "Glowworm Bait", "price": 250, "enabled": True, "shop": True,
+        "sources": ("Fishing Merchant", "Rare Chests"),
         "fish": ("Mist Guppy", "Lunar Eel", "Glowfin Tetra", "Bramble Koi", "Aurora Salmon", "Forest Spirit Koi", "Marsh Phantom", "Starlight Jellyfish", "Moonveil Leviathan")},
-    "tide": {"name": "Tide Pearl Bait", "price": 55, "enabled": True,
+    "tide": {"name": "Tide Pearl Bait", "price": 200, "enabled": True, "shop": True,
+        "sources": ("Fishing Merchant",),
         "fish": ("Coral Carp", "Pearl Snapper", "Tidecrest Ray", "Crown Tuna", "Celestial Whale", "Snowtail Trout")},
-    "moon": {"name": "Moonblossom Bait", "price": 85, "enabled": True,
+    "moon": {"name": "Moonblossom Bait", "price": 300, "enabled": True, "shop": False,
+        "sources": ("Legendary Chests", "Special Quests"),
         "fish": ("Relic Minnow", "Mosaic Bream", "Runeshell Catfish", "Cinnamon's Golden Fish", "Golden Ruins Arowana", "Moonveil Leviathan", "Polar Phoenixfish")},
-    "frostpetal": {"name": "Frostpetal Bait", "price": None, "enabled": False,
+    "frostpetal": {"name": "Frostpetal Bait", "price": 225, "enabled": True, "shop": False,
+        "sources": ("Rare Chests", "Epic Chests"),
         "fish": ("Frost Smelt", "Snowtail Trout", "Iceglass Char", "Glacier Koi", "Winterking Salmon", "Polar Phoenixfish", "Crown Tuna")},
-    "emberglow": {"name": "Emberglow Bait", "price": None, "enabled": False,
+    "emberglow": {"name": "Emberglow Bait", "price": 225, "enabled": True, "shop": False,
+        "sources": ("Rare Chests", "Epic Chests"),
         "fish": ("Mountain Sprat", "Silverfin Pike", "Cliffscale Bass", "Sunspire Sturgeon", "Abyssal Dragonfish", "Ancient Gar", "Golden Ruins Arowana")},
 }
 _FISH_BAIT_BY_NAME = {
@@ -64,15 +69,15 @@ _FISH_BAIT_BY_NAME = {
     for name in bait["fish"]
 }
 _FISH_RODS = {
-    "woodland": {"name": "Woodland Rod", "price": 0, "kind": "starter", "catch_control": 0.0, "discovery": 0.0},
-    "silverstream": {"name": "Silverstream Rod", "price": 1250, "kind": "shop", "catch_control": 0.0, "discovery": 0.0},
-    "starlit": {"name": "Starlit Rod", "price": 5500, "kind": "shop", "catch_control": 0.0, "discovery": 0.0},
-    "ironbark": {"name": "Ironbark Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
-    "crystalweave": {"name": "Crystalweave Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
-    "frostbound": {"name": "Frostbound Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
-    "sunforge": {"name": "Sunforge Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
-    "celestial": {"name": "Celestial Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
-    "treasure": {"name": "Treasure Fishing Rod", "price": None, "kind": "treasure", "catch_control": 0.0, "discovery": 0.0},
+    "woodland": {"name": "Woodland Rod", "price": 0, "kind": "starter", "catch_control": 0.00, "discovery": 0.00},
+    "silverstream": {"name": "Silverstream Rod", "price": 1250, "kind": "shop", "catch_control": 0.04, "discovery": 0.02},
+    "starlit": {"name": "Starlit Rod", "price": 5500, "kind": "shop", "catch_control": 0.08, "discovery": 0.04},
+    "ironbark": {"name": "Ironbark Rod", "price": None, "kind": "craft", "catch_control": 0.11, "discovery": 0.06},
+    "crystalweave": {"name": "Crystalweave Rod", "price": None, "kind": "craft", "catch_control": 0.14, "discovery": 0.08},
+    "frostbound": {"name": "Frostbound Rod", "price": None, "kind": "craft", "catch_control": 0.17, "discovery": 0.10},
+    "sunforge": {"name": "Sunforge Rod", "price": None, "kind": "craft", "catch_control": 0.19, "discovery": 0.12},
+    "celestial": {"name": "Celestial Rod", "price": None, "kind": "craft", "catch_control": 0.20, "discovery": 0.15},
+    "treasure": {"name": "Treasure Fishing Rod", "price": None, "kind": "treasure", "catch_control": 0.00, "discovery": 0.00},
 }
 # Playtest starting weights only. These are configuration defaults, not final
 # economy approvals. The user can tune them before release.
@@ -279,32 +284,39 @@ def _fish_eligible(bait_id):
     allowed = set(bait["fish"])
     return [key for key, fish in _FISH_CATALOG.items() if fish["name"] in allowed]
 
-def _fish_roll_target(bait_id, discovery_bonus=0.0):
+def _fish_roll_target(bait_id, discovery_bonus=0.0, *, treasure_rod=False):
     """Choose an eligible fish; rarity weights are renormalised to the bait pool."""
     eligible = _fish_eligible(bait_id)
     if not eligible:
         return None
-    available = {key for key in eligible}
     weights = []
     rarities = []
     for rarity, base in zip(_FISH_RARITIES, _FISH_RARITY_WEIGHTS):
-        if any(_FISH_CATALOG[key]["rarity"] == rarity for key in available):
+        if any(_FISH_CATALOG[key]["rarity"] == rarity for key in eligible):
             rarities.append(rarity)
             weights.append(base)
-    bonus = max(0.0, min(0.10, float(discovery_bonus or 0.0)))
+    bonus = max(0.0, min(0.15, float(discovery_bonus or 0.0)))
     if weights and bonus:
+        # Discovery is a relative rarity-selection modifier, not percentage points.
         weights[0] = max(0.01, weights[0] * (1.0 - bonus))
         for index in range(1, len(weights)):
             weights[index] *= 1.0 + bonus
+    if treasure_rod and "Mythical" in rarities:
+        weights[rarities.index("Mythical")] *= 2.0
     rarity = _fish_random.choices(rarities, weights=weights, k=1)[0]
     pool = [key for key in eligible if _FISH_CATALOG[key]["rarity"] == rarity]
     return _fish_random.choice(pool)
 
-def _fish_roll_reward_category(pet=None):
+def _fish_roll_reward_category(pet=None, rod=None):
     weights = dict(_FISH_REWARD_WEIGHTS)
     if pet and pet.get("ability") == "treasure_hunter":
-        weights["treasure_chest"] += max(0.0, float(pet.get("value", 0.0)) * 100.0)
-        weights["fish"] = max(0.0, weights["fish"] - max(0.0, float(pet.get("value", 0.0)) * 100.0))
+        bonus = max(0.0, float(pet.get("value", 0.0)) * 100.0)
+        weights["treasure_chest"] += bonus
+        weights["fish"] = max(0.0, weights["fish"] - bonus)
+    # Treasure Rod: +25% relative chest weighting stacks with the explicit 2x
+    # chest weighting, yielding 2.5x normal chest weight before normalization.
+    if rod == "treasure":
+        weights["treasure_chest"] *= 2.5
     return _fish_random.choices(tuple(weights), weights=tuple(weights.values()), k=1)[0]
 
 def _fish_new_session(guild_id, user_id, bait_id):
@@ -315,9 +327,14 @@ def _fish_new_session(guild_id, user_id, bait_id):
         raise ValueError("You do not have that bait.")
     pet_fn = globals().get("_collectible_pet_ability")
     pet = pet_fn(guild_id, user_id) if callable(pet_fn) else {}
-    category = _fish_roll_reward_category(pet)
-    rod = _FISH_RODS.get(player.get("rod"), _FISH_RODS["woodland"])
-    target = _fish_roll_target(bait_id, rod.get("discovery", 0.0) + (pet.get("value", 0.0) if pet.get("ability") == "rare_fish" else 0.0)) if category == "fish" else None
+    rod_id = player.get("rod", "woodland")
+    rod = _FISH_RODS.get(rod_id, _FISH_RODS["woodland"])
+    category = _fish_roll_reward_category(pet, rod=rod_id)
+    target = _fish_roll_target(
+        bait_id,
+        rod.get("discovery", 0.0) + (pet.get("value", 0.0) if pet.get("ability") == "rare_fish" else 0.0),
+        treasure_rod=(rod_id == "treasure"),
+    ) if category == "fish" else None
     rarity = _FISH_CATALOG[target]["rarity"] if target else ("Epic" if category == "treasure_chest" else "Common")
     difficulty = {"Common": 2, "Uncommon": 3, "Rare": 4, "Epic": 5, "Legendary": 6, "Mythical": 7}
     return {
@@ -500,7 +517,7 @@ class _FishView(discord.ui.View):
                 self.children[-1].callback = self.confirm_rod
             elif self.page == "bait":
                 options = [discord.SelectOption(label=cfg["name"], value=key,
-                    description=(f"Owned: {int(self.player().get('bait', {}).get(key, 0))}" if cfg["enabled"] else "Awaiting price and source approval"))
+                    description=(f"Owned: {int(self.player().get('bait', {}).get(key, 0))} · {', '.join(cfg.get('sources', ())) }" if cfg["enabled"] else "Unavailable"))
                     for key, cfg in _FISH_BAITS.items()]
                 select = discord.ui.Select(placeholder="Choose bait", options=options, row=0)
                 select.callback = self.choose_bait
@@ -509,7 +526,7 @@ class _FishView(discord.ui.View):
                 equip.callback = self.confirm_bait
                 self.add_item(equip)
                 buy = discord.ui.Button(label="Buy 10", style=discord.ButtonStyle.success, row=1,
-                    disabled=not _FISH_BAITS[self.selected or self.player().get("selected_bait", "normal")]["enabled"])
+                    disabled=(not _FISH_BAITS[self.selected or self.player().get("selected_bait", "normal")]["enabled"] or not _FISH_BAITS[self.selected or self.player().get("selected_bait", "normal")].get("shop", False)))
                 buy.callback = self.buy_bait
                 self.add_item(buy)
             elif self.page == "journal":
@@ -608,17 +625,19 @@ class _FishView(discord.ui.View):
             return _fish_embed("🪝 Fishing Rods",
                 f"**Selected:** {cfg['name']}\n"
                 f"**Status:** {'Owned' if owned else 'Available to buy' if cfg['kind'] == 'shop' else 'Crafting / treasure unlock'}\n"
-                f"**Catch Control:** {cfg['catch_control']:.1f}\n**Discovery:** {cfg['discovery']:.1f}\n\n"
-                "Silverstream costs 1,250 Catnip. Starlit costs 5,500 Catnip. Higher rods use the planned crafting progression.")
+                f"**Catch Control:** {cfg['catch_control'] * 100:.0f}%\n**Discovery:** {cfg['discovery'] * 100:.0f}%\n"
+                + ("**Passive:** +25% relative chest weight and 2× Mythical/chest selection weight.\n\n" if rod == "treasure" else "\n")
+                + "Silverstream costs 1,250 Catnip. Starlit costs 5,500 Catnip. Higher rods use the planned crafting progression.")
         if self.page == "bait":
             bait_id = self.selected or player.get("selected_bait", "normal")
             cfg = _FISH_BAITS.get(bait_id, _FISH_BAITS["normal"])
             return _fish_embed("🪱 Fishing Bait",
                 f"**Selected:** {cfg['name']}\n"
                 f"**Owned:** {int(player.get('bait', {}).get(bait_id, 0))}\n"
-                f"**Price:** {str(cfg['price']) + ' Catnip' if cfg['price'] is not None else 'Not approved yet'}\n"
+                f"**Price:** {str(cfg['price']) + ' Catnip' if cfg.get('shop') and cfg['price'] is not None else 'Not sold by merchant'}\n"
+                f"**Acquisition:** {', '.join(cfg.get('sources', ())) }\n"
                 f"**Eligible fish:** {len(_fish_eligible(bait_id))}\n\n"
-                "Choose a bait to equip it. Existing bait prices are preserved.")
+                "Choose a bait you own to equip it.")
         if self.page == "journal":
             start = self.page_index * 6
             rows = []
@@ -751,7 +770,7 @@ class _FishView(discord.ui.View):
         key = self.selected or player.get("selected_bait", "normal")
         cfg = _FISH_BAITS[key]
         if not cfg["enabled"]:
-            return await interaction.followup.send("This bait's price and acquisition source have not been approved yet.", ephemeral=True)
+            return await interaction.followup.send("This bait is not available.", ephemeral=True)
         if int(player.get("bait", {}).get(key, 0)) < 1:
             return await interaction.followup.send("You don't own this bait yet. Use Buy 10 to purchase some.", ephemeral=True)
         before = _fish_copy.deepcopy(player)
@@ -767,8 +786,8 @@ class _FishView(discord.ui.View):
         player = self.player()
         key = self.selected or player.get("selected_bait", "normal")
         cfg = _FISH_BAITS[key]
-        if not cfg["enabled"] or cfg["price"] is None:
-            return await interaction.followup.send("This bait's price and acquisition source have not been approved yet.", ephemeral=True)
+        if not cfg["enabled"] or not cfg.get("shop", False) or cfg["price"] is None:
+            return await interaction.followup.send("This bait is not sold by the Fishing Merchant. Find it through its listed chest or quest sources.", ephemeral=True)
         quantity = 10
         cost = int(cfg["price"]) * quantity
         lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
@@ -895,7 +914,13 @@ class _FishView(discord.ui.View):
                 message = f"🌿 +{amount:,} Catnip"
             elif outcome == "bait":
                 amount = _fish_random.randint(1, 3)
-                bait_id = cfg["bait"]
+                bait_ids = {
+                    "common": ("normal",),
+                    "rare": ("glow", "frostpetal", "emberglow"),
+                    "epic": ("tide", "frostpetal", "emberglow"),
+                    "legendary": ("moon",),
+                }[tier]
+                bait_id = _fish_random.choice(bait_ids)
                 player.setdefault("bait", {})[bait_id] = int(player["bait"].get(bait_id, 0)) + amount
                 message = f"🪱 {amount}× {_FISH_BAITS[bait_id]['name']}"
             elif outcome == "collectible":

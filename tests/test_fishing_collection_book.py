@@ -160,6 +160,62 @@ class FishingSystemTests(unittest.TestCase):
         finally:
             ns["_fish_random"] = original
 
+    def test_approved_rod_stats_and_bait_acquisition(self):
+        ns = self.ns
+        expected = {
+            "woodland": (0.00, 0.00), "silverstream": (0.04, 0.02),
+            "starlit": (0.08, 0.04), "ironbark": (0.11, 0.06),
+            "crystalweave": (0.14, 0.08), "frostbound": (0.17, 0.10),
+            "sunforge": (0.19, 0.12), "celestial": (0.20, 0.15),
+        }
+        for rod, (control, discovery) in expected.items():
+            self.assertEqual(ns["_FISH_RODS"][rod]["catch_control"], control)
+            self.assertEqual(ns["_FISH_RODS"][rod]["discovery"], discovery)
+        prices = {"normal": 10, "tide": 200, "frostpetal": 225,
+                  "emberglow": 225, "glow": 250, "moon": 300}
+        for bait, price in prices.items():
+            self.assertEqual(ns["_FISH_BAITS"][bait]["price"], price)
+            self.assertTrue(ns["_FISH_BAITS"][bait]["enabled"])
+        self.assertFalse(ns["_FISH_BAITS"]["frostpetal"]["shop"])
+        self.assertFalse(ns["_FISH_BAITS"]["emberglow"]["shop"])
+        self.assertFalse(ns["_FISH_BAITS"]["moon"]["shop"])
+        self.assertTrue(ns["_FISH_BAITS"]["glow"]["shop"])
+
+    def test_treasure_rod_applies_2_5x_relative_chest_weight(self):
+        ns = self.ns
+        class CaptureRandom:
+            def choices(self, population, weights, k):
+                self.population, self.weights = list(population), list(weights)
+                return [population[0]]
+        capture = CaptureRandom()
+        original = ns["_fish_random"]
+        ns["_fish_random"] = capture
+        try:
+            ns["_fish_roll_reward_category"](rod="treasure")
+            base = ns["_FISH_REWARD_WEIGHTS"]["treasure_chest"]
+            index = capture.population.index("treasure_chest")
+            self.assertAlmostEqual(capture.weights[index] / base, 2.5)
+        finally:
+            ns["_fish_random"] = original
+
+    def test_treasure_rod_doubles_mythical_rarity_weight(self):
+        ns = self.ns
+        class CaptureRandom:
+            def choices(self, population, weights, k):
+                self.population, self.weights = list(population), list(weights)
+                return [population[-1]]
+            def choice(self, population):
+                return population[0]
+        capture = CaptureRandom()
+        original = ns["_fish_random"]
+        ns["_fish_random"] = capture
+        try:
+            ns["_fish_roll_target"]("glow", treasure_rod=True)
+            index = capture.population.index("Mythical")
+            self.assertAlmostEqual(capture.weights[index], 1.0)
+        finally:
+            ns["_fish_random"] = original
+
 
 if __name__ == "__main__":
     unittest.main()
