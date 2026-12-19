@@ -68,7 +68,7 @@ async def check_runtime():
         root_names = [command.name for command in main.bot.tree.get_commands()]
         assert len(root_names) == len(set(root_names)), "Duplicate slash root"
         for path in ("/help", "/ping", "/botstatus", "/hangrygames new",
-                     "/fishing start", "/fishing cast", "/recall",
+                     "/fish", "/recall",
                      "/cinnamon stories", "/cinnamon-mind status",
                      "/cinnamon-mind actions", "/economy collect",
                      "/cinnamon-memory view", "/cinnamon-memory edit",
@@ -96,7 +96,7 @@ async def check_runtime():
         catalog = main.build_command_catalog(leaves)
         fishing = main.answer_help("how do I fish?", catalog)
         recall = main.answer_help("what does /recall do?", catalog)
-        assert "/fishing start" in fishing and "/fishing cast" in fishing
+        assert "/fish" in fishing and "/fishing start" not in fishing
         assert "Administrator-only recovery" in recall
 
         loaded = await main.bd_load_data()
