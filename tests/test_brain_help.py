@@ -144,14 +144,13 @@ class FeatureHelpTests(unittest.TestCase):
         self.assertNotIn("/questshop", reply)
         self.assertNotIn("Quest Points", reply)
 
-    def test_fishing_uses_current_commands(self):
+    def test_fishing_uses_one_unified_command(self):
         reply = answer_help("Cinnamon, how do I fish?", self.catalog)
-        self.assertIn("starter rod and 10 bait", reply)
-        for path in ("/fishing start", "/fishing cast", "/fishing book", "/fishing sell", "/fishing travel"):
-            self.assertIn(path, self.catalog)
-            self.assertIn(path, reply)
-        self.assertNotIn("/fishing journal", self.catalog)
-        self.assertNotIn("/fishing set-title", self.catalog)
+        self.assertIn("reaction-based fishing minigame", reply)
+        self.assertIn("/fish", self.catalog)
+        self.assertIn("/fish", reply)
+        self.assertNotIn("/fishing cast", self.catalog)
+        self.assertNotIn("/fishing travel", self.catalog)
 
     def test_recall_is_recovery_not_member_memory_and_is_not_executed(self):
         reply = answer_help("what does /recall do?", self.catalog)
