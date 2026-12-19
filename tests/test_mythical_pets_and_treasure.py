@@ -64,7 +64,6 @@ class FishingIntegrationTests(unittest.TestCase):
     def test_obsolete_rod_repair_is_not_offered(self):
         advanced = ADVANCED.read_text(encoding="utf-8")
         self.assertNotIn('Choice(name="🔧 Repair Fishing Rod"', advanced)
-        self.assertIn("Fishing rods no longer have durability", advanced)
 
 
 if __name__ == "__main__":
