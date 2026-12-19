@@ -622,10 +622,28 @@ class _FishView(discord.ui.View):
         if self.page == "journal":
             start = self.page_index * 6
             rows = []
+            book = player.get("collection_book", {})
             discovered = len(set(player.get("seen", [])) & set(_FISH_CATALOG))
+            biggest = book.get("biggest_catch") or {}
+            rarest = book.get("rarest_catch") or {}
+            biggest_fish = _FISH_CATALOG.get(biggest.get("fish_key"), {}).get("name")
+            rarest_fish = _FISH_CATALOG.get(rarest.get("fish_key"), {}).get("name")
+            biggest_label = (f"{biggest_fish} · {float(biggest.get('weight_kg', 0.0)):.2f} kg"
+                             if biggest_fish else "—")
+            rarest_label = (f"{rarest_fish} · {_FISH_CATALOG[rarest['fish_key']]['rarity']}"
+                            if rarest_fish else "—")
+            badges = book.get("badges", [])
+            titles = player.get("collection_titles", [])
+            summary = (
+                f"**Lifetime catches:** {int(book.get('total_catches', 0))}\n"
+                f"**Biggest catch:** {biggest_label}\n"
+                f"**Rarest catch:** {rarest_label}\n"
+                f"**Collection badges:** {', '.join(badges) if badges else 'None yet'}\n"
+                f"**Unlocked titles:** {', '.join(titles) if titles else 'None yet'}"
+            )
             for key, fish in list(_FISH_CATALOG.items())[start:start + 6]:
                 found = key in player.get("seen", [])
-                record = player.get("collection_book", {}).get("species", {}).get(key, {})
+                record = book.get("species", {}).get(key, {})
                 line = f"{'✅' if found else '🔒'} **{fish['name']}** · {fish['rarity']}"
                 if found:
                     accepted = [bait["name"] for bait in _FISH_BAITS.values() if fish["name"] in bait["fish"]]
@@ -634,7 +652,7 @@ class _FishView(discord.ui.View):
                              f"\n   Accepted bait: {', '.join(accepted)}")
                 rows.append(line)
             return _fish_embed(f"📖 Fishing Journal · {discovered}/36 discovered · {start + 1}–{min(start + 6, 36)}",
-                "\n".join(rows) + "\n\nUndiscovered fish keep their bait information hidden.")
+                summary + "\n\n" + "\n".join(rows) + "\n\nUndiscovered fish keep their bait information hidden.")
         if self.page == "inventory":
             fish_lines = [f"🐟 **{_FISH_CATALOG[k]['name']}** ×{int(v)}" for k, v in player.get("fish", {}).items()
                 if k in _FISH_CATALOG and int(v) > 0]
