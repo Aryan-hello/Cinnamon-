@@ -24,6 +24,7 @@ def load_fishing_core():
         "_FISH_BAITS", "_FISH_BAIT_BY_NAME", "_FISH_RODS",
         "_FISH_REWARD_WEIGHTS", "_FISH_CHEST_TIERS",
         "_FISH_CHEST_COLLECTIBLES", "_FISH_BEHAVIOURS", "_FISH_LEGACY_AREAS",
+        "_FISH_CHEST_REWARD_WEIGHTS", "_FISH_CHEST_MATERIAL_DROPS",
         "_FISH_MATERIALS", "_FISH_ROD_RECIPES", "_FISH_THREAD_RECIPES",
         "_FISH_SEAGRASS_COMPATIBLE_PETS", "_FISH_SEAGRASS_PET_XP",
         "_FISH_LEGACY_AREA_LABELS", "_FISH_LEGACY_KEYS",
@@ -125,6 +126,7 @@ class FishingSystemTests(unittest.TestCase):
             "seen": ["whispering_woods:0", "quiet_shore:4"],
             "rod": "silver", "rods": ["twig", "silver", "starlit"],
             "bait": {"normal": 7, "glow": 2},
+            "materials": {"verdant_crystal": 2, "ancient_wood": 3},
             "treasure_chests": {"common": 2},
             "treasure_items": {"Old Coin": 1},
             "collection_book": {
@@ -141,6 +143,7 @@ class FishingSystemTests(unittest.TestCase):
         self.assertEqual(player["bait"]["normal"], 7)
         self.assertEqual(player["treasure_chests"]["common"], 2)
         self.assertEqual(player["treasure_items"]["Old Coin"], 1)
+        self.assertEqual(player["materials"], {"verdant_crystal": 2, "ancient_wood": 3})
         self.assertIn("moss_minnow", player["collection_book"]["species"])
         self.assertEqual(player["collection_book"]["species"]["moss_minnow"]["catches"], 4)
         self.assertEqual(player["collection_book"]["species"]["crown_tuna"]["catches"], 2)
@@ -271,6 +274,31 @@ class FishingSystemTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(reason, "incompatible_pet")
         self.assertEqual(player["sea_grass"], 1)
+
+    def test_all_approved_rod_and_thread_recipe_costs(self):
+        ns = self.ns
+        expected_rods = {
+            "ironbark": {"enchanted_wood": 5, "verdant_crystal": 3, "reinforced_thread": 5},
+            "crystalweave": {"ancient_wood": 8, "azure_crystal": 8, "enchanted_thread": 8},
+            "frostbound": {"ancient_wood": 12, "frost_crystal": 12, "enchanted_thread": 10},
+            "sunforge": {"ancient_wood": 16, "ember_crystal": 18, "enchanted_thread": 15},
+            "celestial": {"celestial_wood": 25, "void_crystal": 25, "celestial_thread": 20},
+        }
+        self.assertEqual({key: value["cost"] for key, value in ns["_FISH_ROD_RECIPES"].items()}, expected_rods)
+        self.assertEqual(ns["_FISH_THREAD_RECIPES"]["enchanted_thread"]["cost"],
+                         {"reinforced_thread": 3, "verdant_crystal": 2})
+        self.assertEqual(ns["_FISH_THREAD_RECIPES"]["celestial_thread"]["cost"],
+                         {"enchanted_thread": 3, "void_crystal": 3})
+
+    def test_chest_material_sources_and_playtest_weights(self):
+        ns = self.ns
+        self.assertEqual(sum(ns["_FISH_CHEST_REWARD_WEIGHTS"]), 100)
+        self.assertEqual(ns["_FISH_CHEST_MATERIAL_DROPS"]["common"], ("enchanted_wood",))
+        self.assertEqual(ns["_FISH_CHEST_MATERIAL_DROPS"]["rare"], ("ancient_wood",))
+        self.assertEqual(set(ns["_FISH_CHEST_MATERIAL_DROPS"]["epic"]),
+                         {"ancient_wood", "celestial_wood"})
+        self.assertEqual(set(ns["_FISH_CHEST_MATERIAL_DROPS"]["legendary"]),
+                         {"ancient_wood", "celestial_wood"})
 
 
 if __name__ == "__main__":
