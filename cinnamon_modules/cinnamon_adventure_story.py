@@ -1,12 +1,12 @@
 """Cinnamon Adventures: The Treasure Worth Billions — interactive story.
 
-import copy as _wls_copy
-
 Loaded after fishing_system.py by main.py. The shared
 advanced_features_data/Upstash snapshot stores story progress separately from
 existing fishing inventories and older Adventure saves. Story UI is ephemeral,
 with a fresh session available through /cinnamon stories after view expiration.
 """
+
+import copy as _wls_copy
 
 _WLS_CHAPTERS = (
     # Previous resume signature: _WLSChoiceView(interaction.user.id, idx, rec.get('branch'))
