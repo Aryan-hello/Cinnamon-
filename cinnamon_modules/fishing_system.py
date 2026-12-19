@@ -142,6 +142,8 @@ def _fish_migrate_player(player):
     if isinstance(old_fish, dict):
         for key, count in old_fish.items():
             new_key = canonical(key)
+            if new_key not in _FISH_CATALOG:
+                continue
             try:
                 migrated_fish[new_key] = migrated_fish.get(new_key, 0) + max(0, int(count))
             except (TypeError, ValueError):
@@ -199,7 +201,11 @@ def _fish_migrate_player(player):
         player["fishing_session"] = None
     player.setdefault("fishing_session", None)
     player["location"] = "the_fishing_grounds"
-    player["rod_broken"] = False
+    player.pop("area", None)
+    player.pop("next_gather", None)
+    player.pop("next_cast", None)
+    player.pop("rod_broken", None)
+    player.setdefault("selected_bait", "normal")
     player["fishing_schema"] = 2
     return player
 
@@ -765,32 +771,36 @@ class _FishView(discord.ui.View):
         await interaction.response.edit_message(embed=_fish_embed("🎁 Treasure Chest Opened", message), view=self)
 
     async def start_fishing(self, interaction):
-        player = self.player()
-        bait_id = player.get("selected_bait", "normal")
-        if player.get("fishing_session"):
-            old = player["fishing_session"]
-            if _fish_time.time() - float(old.get("started_at", 0)) > 180:
-                player["fishing_session"] = None
-            else:
-                return await interaction.response.send_message("You already have an active fishing encounter.", ephemeral=True)
-        if int(player.get("bait", {}).get(bait_id, 0)) < 1:
-            return await interaction.response.send_message("You're out of selected bait. Open Select Bait to buy more.", ephemeral=True)
-        try:
-            session = _fish_new_session(self.guild_id, self.user_id, bait_id)
-        except ValueError as exc:
-            return await interaction.response.send_message(str(exc), ephemeral=True)
-        before = _fish_copy.deepcopy(player)
-        player["bait"][bait_id] -= 1
-        player["fishing_session"] = session
-        stats = player.setdefault("fishing_stats", {})
-        stats["attempts"] = int(stats.get("attempts", 0)) + 1
-        if not await bd_save_data():
-            player.clear(); player.update(before)
-            return await interaction.response.send_message("Fishing attempt could not be saved. No bait was consumed.", ephemeral=True)
-        self.session_id = session["id"]
-        self.phase = "waiting"
-        self.configure()
-        await interaction.response.edit_message(embed=_fish_embed("🌊 The Fishing Grounds", "Your line is in the water. Wait for a bite..."), view=self)
+        await interaction.response.defer()
+        async with self.lock():
+            player = self.player()
+            bait_id = player.get("selected_bait", "normal")
+            old = player.get("fishing_session")
+            if old:
+                if _fish_time.time() - float(old.get("started_at", 0)) > 180:
+                    player["fishing_session"] = None
+                else:
+                    return await interaction.followup.send("You already have an active fishing encounter.", ephemeral=True)
+            if int(player.get("bait", {}).get(bait_id, 0)) < 1:
+                return await interaction.followup.send("You're out of selected bait. Open Select Bait to buy more.", ephemeral=True)
+            try:
+                session = _fish_new_session(self.guild_id, self.user_id, bait_id)
+            except ValueError as exc:
+                return await interaction.followup.send(str(exc), ephemeral=True)
+            before = _fish_copy.deepcopy(player)
+            player["bait"][bait_id] -= 1
+            player["fishing_session"] = session
+            stats = player.setdefault("fishing_stats", {})
+            stats["attempts"] = int(stats.get("attempts", 0)) + 1
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                return await interaction.followup.send("Fishing attempt could not be saved. No bait was consumed.", ephemeral=True)
+            self.session_id = session["id"]
+            self.phase = "waiting"
+            self.configure()
+        await interaction.edit_original_response(
+            embed=_fish_embed("🌊 The Fishing Grounds", "Your line is in the water. Wait for a bite..."),
+            view=self)
         _fish_asyncio.create_task(self.bite_after(_fish_random.randint(_FISH_BITE_MIN_SECONDS, _FISH_BITE_MAX_SECONDS)))
 
     async def bite_after(self, seconds):
@@ -810,14 +820,16 @@ class _FishView(discord.ui.View):
                 await self.message.edit(embed=self.render(), view=self)
             except discord.HTTPException:
                 pass
-        _fish_asyncio.create_task(self.deadline("bite", _FISH_HOOK_SECONDS))
+        _fish_asyncio.create_task(self.deadline("bite", _FISH_HOOK_SECONDS, self.session_id))
 
-    async def deadline(self, phase, seconds, turn=None):
+    async def deadline(self, phase, seconds, session_id=None, turn=None):
         await _fish_asyncio.sleep(seconds)
         async with self.lock():
             player = self.player()
             state = player.get("fishing_session")
             if not state or state.get("phase") != phase:
+                return
+            if session_id is not None and state.get("id") != session_id:
                 return
             if turn is not None and int(state.get("turn", 0)) != int(turn):
                 return
@@ -834,11 +846,12 @@ class _FishView(discord.ui.View):
                 pass
 
     async def hook(self, interaction):
+        await interaction.response.defer()
         async with self.lock():
             player = self.player()
             state = player.get("fishing_session")
             if not state or state.get("phase") != "bite":
-                return await interaction.response.send_message("That bite has already passed.", ephemeral=True)
+                return await interaction.followup.send("That bite has already passed.", ephemeral=True)
             state["phase"] = "fight"
             state["behaviour"] = _fish_random.choice(_FISH_BEHAVIOURS)[0]
             self.phase = "fight"
@@ -846,17 +859,18 @@ class _FishView(discord.ui.View):
             if not await bd_save_data():
                 state["phase"] = "bite"
                 self.phase = "bite"
-                return await interaction.response.send_message("I couldn't save the hook. Try again.", ephemeral=True)
-        await interaction.response.edit_message(embed=self.render(), view=self)
-        _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, 0))
+                return await interaction.followup.send("I couldn't save the hook. Try again.", ephemeral=True)
+        await interaction.edit_original_response(embed=self.render(), view=self)
+        _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, self.session_id, 0))
 
     async def fight(self, interaction, action):
+        await interaction.response.defer()
         result = None
         async with self.lock():
             player = self.player()
             state = player.get("fishing_session")
             if not state or state.get("phase") != "fight":
-                return await interaction.response.send_message("That fishing encounter has ended.", ephemeral=True)
+                return await interaction.followup.send("That fishing encounter has ended.", ephemeral=True)
             before = _fish_copy.deepcopy(player)
             rod = _FISH_RODS.get(player.get("rod"), _FISH_RODS["woodland"])
             correct = _fish_apply_action(state, action, catch_control=rod.get("catch_control", 0.0))
@@ -885,11 +899,11 @@ class _FishView(discord.ui.View):
                 player.clear(); player.update(before)
                 self.phase = "fight"
                 self.configure()
-                return await interaction.response.send_message("Your fishing move could not be saved. The previous encounter state was restored.", ephemeral=True)
+                return await interaction.followup.send("Your fishing move could not be saved. The previous encounter state was restored.", ephemeral=True)
             self.configure()
-        await interaction.response.edit_message(embed=self.render(), view=self)
+        await interaction.edit_original_response(embed=self.render(), view=self)
         if self.phase == "fight":
-            _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, int(self.player()["fishing_session"].get("turn", 0))))
+            _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, self.session_id, int(self.player()["fishing_session"].get("turn", 0))))
 
     async def on_timeout(self):
         async with self.lock():
