@@ -134,29 +134,12 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inventory[7], {"tuna": 2})
         self.assertEqual(records["listing"]["status"], "active")
 
-    async def test_repair_rod_rolls_back_inventory_and_state_when_save_fails(self):
-        inventory = {"fishing_line": 1}
-        player = {"rod_broken": True}
-
-        async def failed_save():
-            return False
-
-        namespace = {
-            "asyncio": asyncio,
-            "_CINNAMON_SHOP_LOCKS": {},
-            "economy_inventory_for": lambda guild_id, user_id: inventory,
-            "_wlf_player": lambda guild_id, user_id: player,
-            "bd_save_data": failed_save,
-        }
+    async def test_legacy_repair_rod_recipe_is_retired(self):
+        namespace = {"CRAFTING_RECIPES": {}}
         craft = extract_function(ROOT / "cinnamon_modules/advanced_economy.py", "craft_item", namespace)
         ok, message = await craft(1, SimpleNamespace(id=7), "repair_rod", 1)
-
         self.assertFalse(ok)
-        self.assertIn("could not save", message.lower())
-        self.assertEqual(inventory, {"fishing_line": 1})
-        self.assertEqual(player, {"rod_broken": True})
-
-
+        self.assertIn("don't know that recipe", message)
     async def test_generic_craft_rolls_back_when_storage_raises(self):
         inventory = {"wood": 3, "stone": 2}
         crafted = {}

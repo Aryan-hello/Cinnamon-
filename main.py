@@ -478,8 +478,7 @@ _CINNAMON_MODULES = (
     "community_social.py",  # Quotes, reputation, teams and community challenges.
     "cinnamon_adventure_art.py",
     "story_delivery.py",  # Shared story helpers must load before story commands.
-    "cinnamon_adventure_fishing.py",
-    "cinnamon_fishing_game.py",
+    "fishing_system.py",  # Unified /fish command and interactive Fishing Grounds.
     "cinnamon_adventure_story.py",
     "cinnamon_extra_stories.py",  # Five new branching player adventures.
     "cinnamon_moods.py",

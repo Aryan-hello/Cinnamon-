@@ -284,32 +284,6 @@ def _craft_embed(guild_id, user, recipe_id, quantity=1):
 
 
 async def craft_item(guild_id, user, recipe_id, quantity=1):
-    if recipe_id == 'repair_rod':
-        lock = _CINNAMON_SHOP_LOCKS.setdefault((int(guild_id), int(user.id)), asyncio.Lock())
-        async with lock:
-            inv = economy_inventory_for(guild_id, user.id)
-            player = _wlf_player(guild_id, user.id)
-            if not player.get('rod_broken'):
-                return False, '🎣 Your fishing rod is already in working condition.'
-            if int(inv.get('fishing_line', 0)) < 1:
-                return False, '🧵 You need 1 Fishing Line. Buy it from Cinnamon’s Shop first.'
-            before_inventory = dict(inv)
-            before_player = dict(player)
-            inv['fishing_line'] = int(inv['fishing_line']) - 1
-            if inv['fishing_line'] <= 0:
-                inv.pop('fishing_line', None)
-            player['rod_broken'] = False
-            try:
-                saved = await bd_save_data()
-            except Exception:
-                saved = False
-            if not saved:
-                inv.clear()
-                inv.update(before_inventory)
-                player.clear()
-                player.update(before_player)
-                return False, '⚠️ Cinnamon could not save the repair. Your Fishing Line and rod state were restored.'
-        return True, '🔧 Fishing rod repaired! You can cast again.'
     recipe = CRAFTING_RECIPES.get(recipe_id)
     if not recipe:
         return False, "❌ I don't know that recipe. Use /craft to see the recipes."
@@ -394,8 +368,6 @@ async def craft_cmd(interaction: discord.Interaction, recipe: str, quantity: app
 async def craft_autocomplete(interaction, current: str):
     current = current.lower().strip()
     choices = [app_commands.Choice(name=f"{r['emoji']} {r['name']}", value=k) for k, r in CRAFTING_RECIPES.items() if current in k.lower() or current in r['name'].lower()]
-    if "repair_rod".startswith(current) or "repair rod".startswith(current):
-        choices.append(app_commands.Choice(name="🔧 Repair Fishing Rod", value="repair_rod"))
     return choices[:25]
 craft_cmd.autocomplete("recipe")(craft_autocomplete)
 

@@ -45,13 +45,13 @@ class RepositoryIntegrityTests(unittest.TestCase):
         self.assertEqual(len(loaded), len(set(loaded)), "Module loaded twice")
         for module in loaded:
             self.assertTrue((MODULE_DIR / module).is_file(), module)
-        for active in ("cinnamon_adventure_art.py", "cinnamon_adventure_fishing.py", "cinnamon_adventure_story.py"):
+        for active in ("cinnamon_adventure_art.py", "fishing_system.py", "cinnamon_adventure_story.py"):
             self.assertIn(active, loaded)
-        self.assertLess(loaded.index("cinnamon_adventure_fishing.py"), loaded.index("cinnamon_adventure_story.py"))
+        self.assertLess(loaded.index("fishing_system.py"), loaded.index("cinnamon_adventure_story.py"))
 
     def test_obsolete_duplicate_games_removed(self):
         loaded = runtime_modules()
-        for retired in ("wildlands.py", "fishing.py"):
+        for retired in ("wildlands.py", "fishing.py", "cinnamon_adventure_fishing.py", "cinnamon_fishing_game.py"):
             self.assertNotIn(retired, loaded)
             self.assertFalse((MODULE_DIR / retired).exists(),
                              "Legacy module should not remain alongside its replacement")

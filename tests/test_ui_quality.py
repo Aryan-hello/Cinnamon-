@@ -105,9 +105,13 @@ class PresentationTests(unittest.TestCase):
         self.assertIn("contents: write", workflow)
 
     def test_fishing_displays_text_progress(self):
-        game = (MODULES / "cinnamon_fishing_game.py").read_text()
-        self.assertIn("cinnamon_ui_progress(tension, 100", game)
-        self.assertIn("cinnamon_ui_progress(state['progress'], state['goal']", game)
+        game = (MODULES / "fishing_system.py").read_text()
+        self.assertIn("Fish stamina", game)
+        self.assertIn("Line tension", game)
+        self.assertIn("REEL", game)
+        self.assertIn("HOLD", game)
+        self.assertIn("EASE", game)
+        self.assertIn("You have **", game)
 
 
 if __name__ == "__main__":
