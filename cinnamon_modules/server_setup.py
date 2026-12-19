@@ -448,8 +448,6 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
         if a.get("role")
     })
     achievement_role_names.append("Quest Master")
-    # Fishing titles and the two server-wide merchants are core Wildlands roles.
-    achievement_role_names.extend(_wlf_required_roles())
     achievement_role_names.append(_CM_NAUGHTY_ROLE)  # playful temporary penalty role
     achievement_role_names.append("Hangry Games")
     achievement_role_names = list(dict.fromkeys(achievement_role_names))
@@ -470,16 +468,6 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
                     await role.edit(mentionable=True, reason="Allow Cinnamon's two Hangry Games opt-in alerts")
                 except discord.HTTPException as exc:
                     log.warning("Could not enable Hangry Games role mentions in guild %s: %s", guild.id, exc)
-    # Pre-create both fishing merchant channels PRIVATELY. Keep any active
-    # two-hour discovery windows unchanged when /setup runs again.
-    merchant_channels = {}
-    for merchant_kind in _WLF_MERCHANTS:
-        try:
-            merchant_channels[merchant_kind] = await _wlf_refresh_channel(guild, merchant_kind)
-        except (discord.HTTPException, PermissionError) as exc:
-            failed.append(f"#{_WLF_SHOP_NAMES[merchant_kind]}: {type(exc).__name__}")
-            log.warning("Merchant setup failed for %s: %s", merchant_kind, exc)
-
     # Always restore the dedicated level log route, even on servers that ran an
     # older setup before the level-log channel existed. _ensure_setup_channel
     # above has already created/reused cinnamon-level-logs.
@@ -574,8 +562,6 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
     embed.add_field(name="🐾 Friendship logs", value=channels["cinnamon-friendship-logs"].mention, inline=True)
     embed.add_field(name="😾 Cinnamon stuff logs", value=channels["cinnamon-stuff-logs"].mention, inline=True)
     embed.add_field(name="🐈 Mood logs", value=channels["cinnamon-mood-logs"].mention, inline=True)
-    for _kind, _channel in merchant_channels.items():
-        embed.add_field(name="🏪 " + ("Rod" if _kind=="rod" else "Bait") + " Merchant", value=_channel.mention + (" • **Public**" if _wlf_active(guild.id,_kind) else " • **Private**"), inline=True)
     embed.add_field(name="🎮 Surprise games", value=chosen_channel.mention, inline=True)
     embed.add_field(name="🎉 Community logs", value=channels["cinnamon-community-logs"].mention, inline=True)
     embed.add_field(name="🏷️ Role logs", value=channels["cinnamon-role-logs"].mention, inline=True)
@@ -608,7 +594,7 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
     embed.add_field(
         name="Next steps",
         value=(
-            "Use `/fishing start` and `/wildlands gather` for Wildlands fishing, or `/help` for all commands. "
+            "Use `/fish` for the interactive Fishing Grounds, or `/help` for all commands. "
             "Use `/dashboard` to open Cinnamon Control. "
             "Dashboard actions are recorded in the dashboard audit channel. Use `/economy snapshot` before a reset. "
             "Use `/economy restore-snapshot` after a reset if needed."
@@ -827,7 +813,7 @@ async def help_cmd(interaction: discord.Interaction):
         e.add_field(name="Commands",value=body,inline=False); embeds.append(e)
     guide=cinnamon_embed("🐾 Using Cinnamon","A quick guide to the bot.",color=CINNAMON_ORANGE,footer=cinnamon_page_footer("Help",len(embeds)+1,len(embeds)+1,"Guide"))
     guide.add_field(name="🚀 Start here",value="Run `/setup` in a new server. Then use `/help` whenever you need the command directory. Open the web control panel with `/dashboard`.",inline=False)
-    guide.add_field(name="🎮 Everyday",value="Use `/pet`, `/mood status`, `/mood play`, `/rank`, `/economy shop`, `/quests daily`, and `/achievement list`. Cinnamon’s mood changes shop prices and fishing luck! Stories begin with `/cinnamon stories`; fishing starts with `/fishing start`.",inline=False)
+    guide.add_field(name="🎮 Everyday",value="Use `/pet`, `/mood status`, `/mood play`, `/rank`, `/economy shop`, `/quests daily`, and `/achievement list`. Stories begin with `/cinnamon stories`; fishing starts with `/fish`.",inline=False)
     guide.add_field(name="🛡️ Admin",value="Moderation, logging, recovery, and configuration commands require the appropriate Discord permissions.",inline=False)
     guide.add_field(name="🧭 Web dashboard",value="`/dashboard` opens Cinnamon Control. Message Studio, analytics, activity logs, and every dashboard change are linked to the `cinnamon-dashboard-logs` audit channel created by `/setup`.",inline=False)
     guide.add_field(name="💾 Reset protection",value="Run `/economy snapshot` before a reset and restore it afterward if needed.",inline=False)
