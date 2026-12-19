@@ -16,7 +16,7 @@ def load_fishing_core():
         "_fish_slug", "_fish_legacy_key_map", "_fish_migrate_player",
         "_fish_eligible", "_fish_roll_target", "_fish_roll_reward_category",
         "_fish_apply_action", "_fish_action_is_current", "_fish_record_catch",
-        "_fish_craft_recipe",
+        "_fish_craft_recipe", "_fish_feed_active_pet",
     }
     wanted_assignments = {
         "_FISH_RARITIES", "_FISH_RARITY_WEIGHTS", "_FISH_WEIGHT_RANGES",
@@ -25,6 +25,7 @@ def load_fishing_core():
         "_FISH_REWARD_WEIGHTS", "_FISH_CHEST_TIERS",
         "_FISH_CHEST_COLLECTIBLES", "_FISH_BEHAVIOURS", "_FISH_LEGACY_AREAS",
         "_FISH_MATERIALS", "_FISH_ROD_RECIPES", "_FISH_THREAD_RECIPES",
+        "_FISH_SEAGRASS_COMPATIBLE_PETS", "_FISH_SEAGRASS_PET_XP",
         "_FISH_LEGACY_AREA_LABELS", "_FISH_LEGACY_KEYS",
     }
     nodes = []
@@ -250,6 +251,26 @@ class FishingSystemTests(unittest.TestCase):
         self.assertEqual(player["materials"]["enchanted_thread"], 1)
         self.assertNotIn("reinforced_thread", player["materials"])
         self.assertNotIn("verdant_crystal", player["materials"])
+ 
+    def test_sea_grass_feeds_only_fishing_compatible_active_pets(self):
+        ns = self.ns
+        pet = {"species": "Otter", "xp": 0, "level": 1}
+        ns["_collectible_pet_ability"] = lambda guild, user: {"pet": pet, "species": "Otter"}
+        ns["_collectible_pet_level"] = lambda xp: 2 if xp >= 100 else 1
+        player = {"sea_grass": 1}
+        ok, reason, details = ns["_fish_feed_active_pet"](1, 2, player)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "fed")
+        self.assertEqual(player["sea_grass"], 0)
+        self.assertEqual(pet["xp"], 10)
+        self.assertEqual(details["level"], 1)
+        ns["_collectible_pet_ability"] = lambda guild, user: {
+            "pet": {"species": "Tabby Cat", "xp": 0}, "species": "Tabby Cat"}
+        player["sea_grass"] = 1
+        ok, reason, details = ns["_fish_feed_active_pet"](1, 2, player)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "incompatible_pet")
+        self.assertEqual(player["sea_grass"], 1)
 
 
 if __name__ == "__main__":

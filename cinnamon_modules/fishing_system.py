@@ -108,6 +108,30 @@ _FISH_CHEST_MATERIAL_DROPS = {
     "legendary": ("ancient_wood", "celestial_wood"),
 }
 
+_FISH_SEAGRASS_COMPATIBLE_PETS = ("Parrot", "Otter", "Penguin", "Snow Leopard", "Kraken")
+_FISH_SEAGRASS_PET_XP = 10  # Matches the existing +10 XP awarded for a completed work session.
+
+def _fish_feed_active_pet(guild_id, user_id, player):
+    """Feed one Sea Grass to an active fishing-compatible pet for +10 pet XP."""
+    if int(player.get("sea_grass", 0)) < 1:
+        return False, "no_sea_grass", {}
+    ability_fn = globals().get("_collectible_pet_ability")
+    if not callable(ability_fn):
+        return False, "pet_system_unavailable", {}
+    info = ability_fn(guild_id, user_id) or {}
+    pet = info.get("pet")
+    species = info.get("species")
+    if not isinstance(pet, dict):
+        return False, "no_active_pet", {}
+    if species not in _FISH_SEAGRASS_COMPATIBLE_PETS:
+        return False, "incompatible_pet", {"species": species}
+    pet["xp"] = max(0, int(pet.get("xp", 0))) + _FISH_SEAGRASS_PET_XP
+    level_fn = globals().get("_collectible_pet_level")
+    if callable(level_fn):
+        pet["level"] = level_fn(pet["xp"])
+    player["sea_grass"] = int(player.get("sea_grass", 0)) - 1
+    return True, "fed", {"species": species, "level": int(pet.get("level", 1)), "pet": pet}
+
 def _fish_craft_recipe(player, recipe_id):
     """Apply a deterministic recipe; caller handles persistence and rollback."""
     player.setdefault("materials", {})
@@ -636,6 +660,13 @@ class _FishView(discord.ui.View):
                                 disabled=start + 25 >= len(owned), row=3)
                             next_button.callback = self.next_page
                             self.add_item(next_button)
+                if self.page == "inventory":
+                    feed = discord.ui.Button(
+                        label="Feed active pet · 1 Sea Grass",
+                        style=discord.ButtonStyle.primary, row=2,
+                        disabled=int(self.player().get("sea_grass", 0)) < 1)
+                    feed.callback = self.feed_sea_grass
+                    self.add_item(feed)
                 if self.page == "crafting":
                     options = []
                     for key, recipe in _FISH_ROD_RECIPES.items():
@@ -862,6 +893,38 @@ class _FishView(discord.ui.View):
                 log.exception("Fishing rod purchase saved but its economy log failed")
         self.page = "home"; self.selected = None; self.configure()
         await interaction.edit_original_response(embed=self.render(), view=self)
+
+    async def feed_sea_grass(self, interaction):
+        await interaction.response.defer()
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+        async with lock:
+            player = self.player()
+            before = _fish_copy.deepcopy(player)
+            pet_fn = globals().get("_collectible_pet_ability")
+            pet_info = pet_fn(self.guild_id, self.user_id) if callable(pet_fn) else {}
+            pet_record = pet_info.get("pet") if isinstance(pet_info, dict) else None
+            pet_before = _fish_copy.deepcopy(pet_record) if isinstance(pet_record, dict) else None
+            ok, reason, details = _fish_feed_active_pet(self.guild_id, self.user_id, player)
+            if not ok:
+                messages = {
+                    "no_sea_grass": "You don't have any Sea Grass to feed.",
+                    "pet_system_unavailable": "The pet system is unavailable right now.",
+                    "no_active_pet": "You need an active pet before feeding Sea Grass.",
+                    "incompatible_pet": f"{details.get('species', 'That pet')} cannot eat Sea Grass.",
+                }
+                return await interaction.followup.send(messages.get(reason, "Sea Grass could not be used."), ephemeral=True)
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                if isinstance(pet_record, dict) and isinstance(pet_before, dict):
+                    pet_record.clear(); pet_record.update(pet_before)
+                return await interaction.followup.send(
+                    "Feeding could not be saved. Your Sea Grass and pet progress were restored.", ephemeral=True)
+        self.configure()
+        await interaction.edit_original_response(
+            embed=_fish_embed("🌿 Pet fed",
+                f"Your **{details['species']}** ate 1 Sea Grass and gained **{_FISH_SEAGRASS_PET_XP} XP**.\n"
+                f"Pet level: **{details['level']}**. Your remaining Sea Grass: **{int(self.player().get('sea_grass', 0))}**."),
+            view=self)
 
     async def choose_craft(self, interaction):
         self.selected = interaction.data["values"][0]
