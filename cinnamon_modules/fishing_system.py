@@ -329,6 +329,15 @@ def _fish_new_session(guild_id, user_id, bait_id):
         "turn": 0, "behaviour": None,
     }
 
+def _fish_action_is_current(session, expected_turn):
+    """Reject duplicate button clicks and callbacks from an earlier fight turn."""
+    if not isinstance(session, dict) or session.get("phase") != "fight":
+        return False
+    try:
+        return int(session.get("turn", 0)) == int(expected_turn)
+    except (TypeError, ValueError):
+        return False
+
 def _fish_apply_action(session, action, *, catch_control=0.0):
     """Apply one clue/action pair. Returns whether the action was correct."""
     behaviour = session.get("behaviour")
@@ -553,10 +562,11 @@ class _FishView(discord.ui.View):
             button.callback = self.hook
             self.add_item(button)
         elif self.phase == "fight":
+            current_turn = int((self.player().get("fishing_session") or {}).get("turn", 0))
             for label, action, emoji in (("REEL", "reel", "🎣"), ("HOLD", "hold", "✋"), ("EASE", "ease", "↘️")):
                 button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.primary)
-                async def callback(interaction, chosen=action):
-                    await self.fight(interaction, chosen)
+                async def callback(interaction, chosen=action, expected_turn=current_turn):
+                    await self.fight(interaction, chosen, expected_turn)
                 button.callback = callback
                 self.add_item(button)
         elif self.phase == "result":
@@ -990,14 +1000,14 @@ class _FishView(discord.ui.View):
         await interaction.edit_original_response(embed=self.render(), view=self)
         _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, self.session_id, 0))
 
-    async def fight(self, interaction, action):
+    async def fight(self, interaction, action, expected_turn):
         await interaction.response.defer()
         result = None
         async with self.lock():
             player = self.player()
             state = player.get("fishing_session")
-            if not state or state.get("phase") != "fight":
-                return await interaction.followup.send("That fishing encounter has ended.", ephemeral=True)
+            if not _fish_action_is_current(state, expected_turn):
+                return await interaction.followup.send("That move belongs to an earlier turn. Use the latest REEL, HOLD or EASE buttons.", ephemeral=True)
             before = _fish_copy.deepcopy(player)
             rod = _FISH_RODS.get(player.get("rod"), _FISH_RODS["woodland"])
             correct = _fish_apply_action(state, action, catch_control=rod.get("catch_control", 0.0))
