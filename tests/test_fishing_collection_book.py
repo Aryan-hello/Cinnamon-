@@ -132,6 +132,9 @@ class FishingSystemTests(unittest.TestCase):
         self.assertEqual(player["treasure_chests"]["common"], 2)
         self.assertEqual(player["treasure_items"]["Old Coin"], 1)
         self.assertIn("moss_minnow", player["collection_book"]["species"])
+        self.assertEqual(player["collection_book"]["species"]["moss_minnow"]["catches"], 4)
+        self.assertEqual(player["collection_book"]["species"]["crown_tuna"]["catches"], 2)
+        self.assertEqual(player["collection_book"]["total_catches"], 6)
         self.assertNotIn("regional_milestones", player["collection_book"])
         self.assertEqual(player["location"], "the_fishing_grounds")
 
