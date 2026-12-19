@@ -2132,7 +2132,7 @@ async def _dashboard_setup(guild,state):
                 await ch.set_permissions(guild.me,view_channel=True,send_messages=True,embed_links=True,read_message_history=True)
         channels[name]=ch
     normal=state.get("ACHIEVEMENTS",{}); secret=state.get("SECRET_ACHIEVEMENTS",{}); admin=state.get("ADMIN_ACHIEVEMENT",{}) or {}
-    role_names=sorted({str(a.get("role")).strip() for a in list(normal.values())+list(secret.values())+[admin] if a.get("role")})+ ["Quest Master","Hangry Games","Fishing Rod Merchant","Fishing Bait Merchant","Adventure • Treasure Hunter","Cinnamon's Naughty List"]
+    role_names=sorted({str(a.get("role")).strip() for a in list(normal.values())+list(secret.values())+[admin] if a.get("role")})+ ["Quest Master","Hangry Games","Adventure • Treasure Hunter","Cinnamon's Naughty List"]
     existing={r.name:r for r in guild.roles if not r.managed}
     for name in dict.fromkeys(role_names):
         if name not in existing:
