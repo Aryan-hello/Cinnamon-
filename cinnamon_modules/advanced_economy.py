@@ -284,8 +284,6 @@ def _craft_embed(guild_id, user, recipe_id, quantity=1):
 
 
 async def craft_item(guild_id, user, recipe_id, quantity=1):
-    if recipe_id == "repair_rod":
-        return False, "🎣 Fishing rods no longer have durability, so repairs are unnecessary. Use /fish to manage your gear."
     recipe = CRAFTING_RECIPES.get(recipe_id)
     if not recipe:
         return False, "❌ I don't know that recipe. Use /craft to see the recipes."
