@@ -79,6 +79,68 @@ _FISH_RODS = {
     "celestial": {"name": "Celestial Rod", "price": None, "kind": "craft", "catch_control": 0.20, "discovery": 0.15},
     "treasure": {"name": "Treasure Fishing Rod", "price": None, "kind": "treasure", "catch_control": 0.00, "discovery": 0.00},
 }
+
+# Shared inventory contract: future Mining grants these same material IDs.
+_FISH_MATERIALS = {
+    "enchanted_wood": "Enchanted Wood", "ancient_wood": "Ancient Wood",
+    "celestial_wood": "Celestial Wood", "verdant_crystal": "Verdant Crystal",
+    "azure_crystal": "Azure Crystal", "frost_crystal": "Frost Crystal",
+    "ember_crystal": "Ember Crystal", "void_crystal": "Void Crystal",
+    "reinforced_thread": "Reinforced Thread", "enchanted_thread": "Enchanted Thread",
+    "celestial_thread": "Celestial Thread",
+}
+_FISH_ROD_RECIPES = {
+    "ironbark": {"requires": "starlit", "cost": {"enchanted_wood": 5, "verdant_crystal": 3, "reinforced_thread": 5}},
+    "crystalweave": {"requires": "ironbark", "cost": {"ancient_wood": 8, "azure_crystal": 8, "enchanted_thread": 8}},
+    "frostbound": {"requires": "crystalweave", "cost": {"ancient_wood": 12, "frost_crystal": 12, "enchanted_thread": 10}},
+    "sunforge": {"requires": "frostbound", "cost": {"ancient_wood": 16, "ember_crystal": 18, "enchanted_thread": 15}},
+    "celestial": {"requires": "sunforge", "cost": {"celestial_wood": 25, "void_crystal": 25, "celestial_thread": 20}},
+}
+_FISH_THREAD_RECIPES = {
+    "enchanted_thread": {"output": "enchanted_thread", "amount": 1, "cost": {"reinforced_thread": 3, "verdant_crystal": 2}},
+    "celestial_thread": {"output": "celestial_thread", "amount": 1, "cost": {"enchanted_thread": 3, "void_crystal": 3}},
+}
+# Provisional chest material odds; these remain playtest settings.
+_FISH_CHEST_REWARD_WEIGHTS = (56, 25, 11, 6, 2)
+_FISH_CHEST_MATERIAL_DROPS = {
+    "common": ("enchanted_wood",), "rare": ("ancient_wood",),
+    "epic": ("ancient_wood", "celestial_wood"),
+    "legendary": ("ancient_wood", "celestial_wood"),
+}
+
+def _fish_craft_recipe(player, recipe_id):
+    """Apply a deterministic recipe; caller handles persistence and rollback."""
+    player.setdefault("materials", {})
+    materials = player["materials"]
+    rods = player.setdefault("rods", ["woodland"])
+    if recipe_id in _FISH_ROD_RECIPES:
+        if recipe_id in rods:
+            return False, "already_owned", {}
+        recipe = _FISH_ROD_RECIPES[recipe_id]
+        if recipe["requires"] not in rods:
+            return False, "missing_previous_rod", {"rod": recipe["requires"]}
+        cost = recipe["cost"]
+    elif recipe_id in _FISH_THREAD_RECIPES:
+        recipe = _FISH_THREAD_RECIPES[recipe_id]
+        cost = recipe["cost"]
+    else:
+        return False, "unknown_recipe", {}
+    missing = {key: amount - max(0, int(materials.get(key, 0)))
+               for key, amount in cost.items()
+               if max(0, int(materials.get(key, 0))) < amount}
+    if missing:
+        return False, "missing_materials", missing
+    for key, amount in cost.items():
+        materials[key] = int(materials.get(key, 0)) - amount
+        if materials[key] <= 0:
+            materials.pop(key, None)
+    if recipe_id in _FISH_ROD_RECIPES:
+        rods.append(recipe_id)
+        return True, "rod_crafted", {}
+    output = recipe["output"]
+    materials[output] = int(materials.get(output, 0)) + int(recipe["amount"])
+    return True, "thread_crafted", {}
+
 # Playtest starting weights only. These are configuration defaults, not final
 # economy approvals. The user can tune them before release.
 _FISH_REWARD_WEIGHTS = {"fish": 97.5, "sea_grass": 2.25, "treasure_chest": 0.25}
@@ -225,6 +287,7 @@ def _fish_migrate_player(player):
     player.setdefault("bait", {"normal": 10})
     player.setdefault("treasure_chests", {})
     player.setdefault("treasure_items", {})
+    player.setdefault("materials", {})
     player.setdefault("sea_grass", 0)
     player.setdefault("fishing_stats", {
         "attempts": 0, "catches": 0, "escapes": 0, "treasure_chests": 0,
@@ -258,6 +321,7 @@ def _wlf_player(guild_id, user_id):
     player.setdefault("sea_grass", 0)
     player.setdefault("treasure_chests", {})
     player.setdefault("treasure_items", {})
+    player.setdefault("materials", {})
     player.setdefault("fishing_stats", {})
     player.setdefault("fishing_session", None)
     player.setdefault("location", "the_fishing_grounds")
@@ -573,7 +637,24 @@ class _FishView(discord.ui.View):
                             next_button.callback = self.next_page
                             self.add_item(next_button)
                 if self.page == "crafting":
-                    self.add_item(discord.ui.Button(label="Crafting recipes pending approval", style=discord.ButtonStyle.secondary, disabled=True))
+                    options = []
+                    for key, recipe in _FISH_ROD_RECIPES.items():
+                        options.append(discord.SelectOption(
+                            label=_FISH_RODS[key]["name"], value="rod:" + key,
+                            description="Requires " + _FISH_RODS[recipe["requires"]]["name"]))
+                    for key in _FISH_THREAD_RECIPES:
+                        options.append(discord.SelectOption(
+                            label=_FISH_MATERIALS[key], value="thread:" + key,
+                            description="Craft 1 using the listed materials"))
+                    select = discord.ui.Select(placeholder="Choose a rod or thread recipe", options=options, row=1)
+                    select.callback = self.choose_craft
+                    self.add_item(select)
+                    craft = discord.ui.Button(label="Craft selected", style=discord.ButtonStyle.success, row=2)
+                    craft.callback = self.craft_selected
+                    self.add_item(craft)
+                    buy = discord.ui.Button(label="Buy Reinforced Thread · 200 Catnip", style=discord.ButtonStyle.primary, row=2)
+                    buy.callback = self.buy_reinforced_thread
+                    self.add_item(buy)
         elif self.phase == "bite":
             button = discord.ui.Button(label="HOOK!", emoji="⚡", style=discord.ButtonStyle.danger)
             button.callback = self.hook
@@ -678,7 +759,10 @@ class _FishView(discord.ui.View):
             bait_lines = [f"🪱 {cfg['name']} ×{int(player.get('bait', {}).get(key, 0))}" for key, cfg in _FISH_BAITS.items()]
             return _fish_embed("🎒 Fishing Inventory",
                 ("\n".join(fish_lines) or "No fish yet.") + "\n\n" + "\n".join(bait_lines) +
-                f"\n\n🌿 Sea Grass ×{int(player.get('sea_grass', 0))}")
+                f"\n\n🌿 Sea Grass ×{int(player.get('sea_grass', 0))}\n" +
+                "🧵 Materials: " + (", ".join(
+                    f"{_FISH_MATERIALS.get(k, k)} ×{int(v)}"
+                    for k, v in player.get("materials", {}).items() if int(v) > 0) or "None"))
         if self.page == "stats":
             stats = player.get("fishing_stats", {})
             return _fish_embed("📊 Fishing Statistics",
@@ -695,7 +779,27 @@ class _FishView(discord.ui.View):
             items = player.get("treasure_items", {})
             lines.extend(f"💎 {name} ×{int(count)}" for name, count in items.items() if int(count) > 0)
             return _fish_embed("🧰 Fishing Treasure", "\n".join(lines) or "No treasure collected yet.")
-        return _fish_embed("🧵 Fishing Crafting", "Rod and thread crafting will be enabled after the remaining recipes and material sources are approved.")
+        if self.page == "crafting":
+            materials = player.get("materials", {})
+            lines = [f"• {name}: **{int(materials.get(key, 0))}**"
+                     for key, name in _FISH_MATERIALS.items()]
+            selected = self.selected or "rod:ironbark"
+            kind, _, key = selected.partition(":")
+            if kind == "rod" and key in _FISH_ROD_RECIPES:
+                recipe = _FISH_ROD_RECIPES[key]
+                requirement = f"Previous rod: {_FISH_RODS[recipe['requires']]['name']}"
+                costs, heading = recipe["cost"], _FISH_RODS[key]["name"]
+            elif kind == "thread" and key in _FISH_THREAD_RECIPES:
+                recipe = _FISH_THREAD_RECIPES[key]
+                requirement, costs, heading = "Thread crafting", recipe["cost"], _FISH_MATERIALS[key]
+            else:
+                requirement, costs, heading = "Choose a recipe", {}, "Crafting"
+            cost_lines = [f"• {_FISH_MATERIALS[item]} ×{amount}" for item, amount in costs.items()]
+            return _fish_embed("🧵 Fishing Crafting",
+                f"**Selected recipe:** {heading}\n{requirement}\n**Materials required:**\n" +
+                ("\n".join(cost_lines) or "Choose a recipe.") +
+                "\n\n**Your materials:**\n" + ("\n".join(lines) or "No materials yet.") +
+                "\n\nCrafting is deterministic. Rods are permanent; the previous rod is not consumed.")
 
     async def navigate(self, interaction):
         choice = interaction.data["values"][0]
@@ -758,6 +862,74 @@ class _FishView(discord.ui.View):
                 log.exception("Fishing rod purchase saved but its economy log failed")
         self.page = "home"; self.selected = None; self.configure()
         await interaction.edit_original_response(embed=self.render(), view=self)
+
+    async def choose_craft(self, interaction):
+        self.selected = interaction.data["values"][0]
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def craft_selected(self, interaction):
+        await interaction.response.defer()
+        kind, _, recipe_id = (self.selected or "rod:ironbark").partition(":")
+        if kind not in {"rod", "thread"}:
+            return await interaction.followup.send("Choose a valid recipe first.", ephemeral=True)
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+        async with lock:
+            player = self.player()
+            before = _fish_copy.deepcopy(player)
+            ok, reason, details = _fish_craft_recipe(player, recipe_id)
+            if not ok:
+                player.clear(); player.update(before)
+                if reason == "already_owned":
+                    message = "You already own that rod."
+                elif reason == "missing_previous_rod":
+                    message = f"You must own {_FISH_RODS[details['rod']]['name']} first."
+                elif reason == "missing_materials":
+                    missing = ", ".join(f"{_FISH_MATERIALS.get(k, k)} ×{v}" for k, v in details.items())
+                    message = "You are missing: " + missing
+                else:
+                    message = "That recipe is unavailable."
+                return await interaction.followup.send(message, ephemeral=True)
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                return await interaction.followup.send("Crafting could not be saved. Your materials and ownership were restored.", ephemeral=True)
+        message = (f"You crafted **{_FISH_RODS[recipe_id]['name']}**. It is permanently owned; equip it from Select Rod."
+                   if reason == "rod_crafted" else f"You crafted **1 {_FISH_MATERIALS[recipe_id]}**.")
+        self.page = "crafting"; self.configure()
+        await interaction.edit_original_response(embed=_fish_embed("Crafting successful", message), view=self)
+
+    async def buy_reinforced_thread(self, interaction):
+        await interaction.response.defer()
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+        async with lock:
+            player = self.player()
+            balance_key = (self.guild_id, self.user_id)
+            balance = economy_balance(*balance_key)
+            if balance < 200:
+                return await interaction.followup.send("You need 200 Catnip to buy Reinforced Thread.", ephemeral=True)
+            before = _fish_copy.deepcopy(player)
+            had_balance = balance_key in economy_balances
+            old_balance = economy_balances.get(balance_key)
+            economy_balances[balance_key] = balance - 200
+            materials = player.setdefault("materials", {})
+            materials["reinforced_thread"] = int(materials.get("reinforced_thread", 0)) + 1
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                if had_balance:
+                    economy_balances[balance_key] = old_balance
+                else:
+                    economy_balances.pop(balance_key, None)
+                return await interaction.followup.send("Thread purchase could not be saved; Catnip and materials were restored.", ephemeral=True)
+        try:
+            await economy_log(self.guild_id, title="🧵 Reinforced Thread purchased", fields=[
+                ("Member ID", self.user_id), ("Quantity", 1), ("Cost", 200),
+                ("Balance after", economy_balance(*balance_key)),
+            ])
+        except Exception:
+            log.exception("Reinforced Thread purchase saved but its economy log failed")
+        self.page = "crafting"; self.configure()
+        await interaction.edit_original_response(
+            embed=_fish_embed("Thread purchased", "You bought **1 Reinforced Thread** for **200 Catnip**."), view=self)
 
     async def choose_bait(self, interaction):
         self.selected = interaction.data["values"][0]
@@ -906,7 +1078,9 @@ class _FishView(discord.ui.View):
             had_balance = balance_key in economy_balances
             old_balance = economy_balances.get(balance_key)
             cfg = _FISH_CHEST_TIERS[tier]
-            outcome = _fish_random.choices(("catnip", "bait", "collectible", "rod"), weights=(62, 25, 11, 2), k=1)[0]
+            outcome = _fish_random.choices(
+                ("catnip", "bait", "collectible", "materials", "rod"),
+                weights=_FISH_CHEST_REWARD_WEIGHTS, k=1)[0]
             message = ""
             if outcome == "catnip":
                 amount = _fish_random.randint(*cfg["catnip"])
@@ -928,6 +1102,12 @@ class _FishView(discord.ui.View):
                 items = player.setdefault("treasure_items", {})
                 items[item] = int(items.get(item, 0)) + 1
                 message = f"💎 {item}"
+            elif outcome == "materials":
+                material_key = _fish_random.choice(_FISH_CHEST_MATERIAL_DROPS[tier])
+                amount = _fish_random.randint(1, 3)
+                materials = player.setdefault("materials", {})
+                materials[material_key] = int(materials.get(material_key, 0)) + amount
+                message = f"🪵 {amount}× {_FISH_MATERIALS[material_key]}"
             else:
                 if "treasure" in player.setdefault("rods", []):
                     message = "✨ The chest contained a Treasure Rod charm, but you already own the Treasure Fishing Rod."
@@ -1106,6 +1286,7 @@ async def fish_command(interaction: discord.Interaction):
     player.setdefault("rods", ["woodland"])
     player.setdefault("rod", "woodland")
     player.setdefault("sea_grass", 0)
+    player.setdefault("materials", {})
     player.setdefault("fishing_stats", {})
     view = _FishView(interaction.guild.id, interaction.user.id)
     await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)

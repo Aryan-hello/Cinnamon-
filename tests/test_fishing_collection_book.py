@@ -16,6 +16,7 @@ def load_fishing_core():
         "_fish_slug", "_fish_legacy_key_map", "_fish_migrate_player",
         "_fish_eligible", "_fish_roll_target", "_fish_roll_reward_category",
         "_fish_apply_action", "_fish_action_is_current", "_fish_record_catch",
+        "_fish_craft_recipe",
     }
     wanted_assignments = {
         "_FISH_RARITIES", "_FISH_RARITY_WEIGHTS", "_FISH_WEIGHT_RANGES",
@@ -23,6 +24,7 @@ def load_fishing_core():
         "_FISH_BAITS", "_FISH_BAIT_BY_NAME", "_FISH_RODS",
         "_FISH_REWARD_WEIGHTS", "_FISH_CHEST_TIERS",
         "_FISH_CHEST_COLLECTIBLES", "_FISH_BEHAVIOURS", "_FISH_LEGACY_AREAS",
+        "_FISH_MATERIALS", "_FISH_ROD_RECIPES", "_FISH_THREAD_RECIPES",
         "_FISH_LEGACY_AREA_LABELS", "_FISH_LEGACY_KEYS",
     }
     nodes = []
@@ -215,6 +217,39 @@ class FishingSystemTests(unittest.TestCase):
             self.assertAlmostEqual(capture.weights[index], 1.0)
         finally:
             ns["_fish_random"] = original
+
+    def test_rod_and_thread_crafting_recipes_are_deterministic_and_progressive(self):
+        ns = self.ns
+        player = {"rods": ["woodland", "silverstream", "starlit"],
+                  "materials": {"enchanted_wood": 5, "verdant_crystal": 3,
+                                "reinforced_thread": 5}}
+        ok, reason, missing = ns["_fish_craft_recipe"](player, "ironbark")
+        self.assertTrue(ok)
+        self.assertEqual(reason, "rod_crafted")
+        self.assertIn("ironbark", player["rods"])
+        self.assertNotIn("enchanted_wood", player["materials"])
+        ok, reason, missing = ns["_fish_craft_recipe"](player, "crystalweave")
+        self.assertFalse(ok)
+        self.assertEqual(reason, "missing_materials")
+        self.assertEqual(missing, {"ancient_wood": 8, "azure_crystal": 8, "enchanted_thread": 8})
+        player["materials"].update({"ancient_wood": 8, "azure_crystal": 8, "enchanted_thread": 8})
+        ok, reason, missing = ns["_fish_craft_recipe"](player, "crystalweave")
+        self.assertTrue(ok)
+        self.assertIn("crystalweave", player["rods"])
+        self.assertEqual(player["materials"].get("ancient_wood", 0), 0)
+
+    def test_crafting_requires_previous_rod_and_thread_recipes_consume_inputs(self):
+        ns = self.ns
+        player = {"rods": ["woodland"], "materials": {"reinforced_thread": 3, "verdant_crystal": 2}}
+        ok, reason, details = ns["_fish_craft_recipe"](player, "ironbark")
+        self.assertFalse(ok)
+        self.assertEqual(reason, "missing_previous_rod")
+        player["rods"].extend(["silverstream", "starlit"])
+        ok, reason, details = ns["_fish_craft_recipe"](player, "enchanted_thread")
+        self.assertTrue(ok)
+        self.assertEqual(player["materials"]["enchanted_thread"], 1)
+        self.assertNotIn("reinforced_thread", player["materials"])
+        self.assertNotIn("verdant_crystal", player["materials"])
 
 
 if __name__ == "__main__":
