@@ -1,0 +1,854 @@
+"""Unified Cinnamon fishing system.
+
+One /fish command owns the fishing UI, encounter lifecycle, journal, inventory,
+rod/bait selection, chest storage and fishing statistics. Legacy Adventure saves
+are migrated in place; no separate fishing database is introduced.
+"""
+import asyncio as _fish_asyncio
+import copy as _fish_copy
+import random as _fish_random
+import time as _fish_time
+
+_FISH_RARITIES = ("Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythical")
+_FISH_RARITY_WEIGHTS = (54.0, 25.0, 12.0, 6.0, 2.5, 0.5)
+_FISH_WEIGHT_RANGES = {
+    "Common": (0.20, 2.50), "Uncommon": (0.50, 5.00),
+    "Rare": (1.00, 12.00), "Epic": (3.00, 25.00),
+    "Legendary": (8.00, 60.00), "Mythical": (20.00, 180.00),
+}
+_FISH_SELL_VALUES = {
+    "Common": 100, "Uncommon": 250, "Rare": 600,
+    "Epic": 1500, "Legendary": 5000, "Mythical": 15000,
+}
+_FISH_NAMES_BY_RARITY = {
+    "Common": ("Moss Minnow", "Sand Darter", "Stone Loach", "Mist Guppy", "Frost Smelt", "Relic Minnow"),
+    "Uncommon": ("Fern Perch", "Coral Carp", "Mountain Sprat", "Lunar Eel", "Snowtail Trout", "Mosaic Bream"),
+    "Rare": ("Willow Trout", "Pearl Snapper", "Silverfin Pike", "Glowfin Tetra", "Iceglass Char", "Ancient Gar"),
+    "Epic": ("Bramble Koi", "Tidecrest Ray", "Cliffscale Bass", "Marsh Phantom", "Glacier Koi", "Runeshell Catfish"),
+    "Legendary": ("Aurora Salmon", "Crown Tuna", "Sunspire Sturgeon", "Starlight Jellyfish", "Winterking Salmon", "Golden Ruins Arowana"),
+    "Mythical": ("Forest Spirit Koi", "Celestial Whale", "Abyssal Dragonfish", "Moonveil Leviathan", "Polar Phoenixfish", "Cinnamon's Golden Fish"),
+}
+
+def _fish_slug(name):
+    return "_".join("".join(ch.lower() if ch.isalnum() else " " for ch in name).split())
+
+_FISH_CATALOG = {}
+for _rarity in _FISH_RARITIES:
+    for _name in _FISH_NAMES_BY_RARITY[_rarity]:
+        _key = _fish_slug(_name)
+        _FISH_CATALOG[_key] = {
+            "id": _key, "name": _name, "rarity": _rarity,
+            "value": _FISH_SELL_VALUES[_rarity],
+            "weight_range": _FISH_WEIGHT_RANGES[_rarity],
+        }
+
+# The four existing bait prices are approved. The two additional bait types
+# remain visible in the design data but unavailable until their prices/sources
+# are approved. Their fish eligibility is already represented for validation.
+_FISH_BAITS = {
+    "normal": {"name": "Normal Bait", "price": 10, "enabled": True,
+        "fish": ("Moss Minnow", "Sand Darter", "Stone Loach", "Fern Perch", "Willow Trout", "Relic Minnow", "Ancient Gar")},
+    "glow": {"name": "Glowworm Bait", "price": 35, "enabled": True,
+        "fish": ("Mist Guppy", "Lunar Eel", "Glowfin Tetra", "Bramble Koi", "Aurora Salmon", "Forest Spirit Koi", "Marsh Phantom", "Starlight Jellyfish", "Moonveil Leviathan")},
+    "tide": {"name": "Tide Pearl Bait", "price": 55, "enabled": True,
+        "fish": ("Coral Carp", "Pearl Snapper", "Tidecrest Ray", "Crown Tuna", "Celestial Whale", "Snowtail Trout")},
+    "moon": {"name": "Moonblossom Bait", "price": 85, "enabled": True,
+        "fish": ("Relic Minnow", "Mosaic Bream", "Runeshell Catfish", "Cinnamon's Golden Fish", "Golden Ruins Arowana", "Moonveil Leviathan", "Polar Phoenixfish")},
+    "frostpetal": {"name": "Frostpetal Bait", "price": None, "enabled": False,
+        "fish": ("Frost Smelt", "Snowtail Trout", "Iceglass Char", "Glacier Koi", "Winterking Salmon", "Polar Phoenixfish", "Crown Tuna")},
+    "emberglow": {"name": "Emberglow Bait", "price": None, "enabled": False,
+        "fish": ("Mountain Sprat", "Silverfin Pike", "Cliffscale Bass", "Sunspire Sturgeon", "Abyssal Dragonfish", "Ancient Gar", "Golden Ruins Arowana")},
+}
+_FISH_BAIT_BY_NAME = {
+    name: bait_id for bait_id, bait in _FISH_BAITS.items()
+    for name in bait["fish"]
+}
+_FISH_RODS = {
+    "woodland": {"name": "Woodland Rod", "price": 0, "kind": "starter", "catch_control": 0.0, "discovery": 0.0},
+    "silverstream": {"name": "Silverstream Rod", "price": 1250, "kind": "shop", "catch_control": 0.0, "discovery": 0.0},
+    "starlit": {"name": "Starlit Rod", "price": 5500, "kind": "shop", "catch_control": 0.0, "discovery": 0.0},
+    "ironbark": {"name": "Ironbark Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
+    "crystalweave": {"name": "Crystalweave Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
+    "frostbound": {"name": "Frostbound Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
+    "sunforge": {"name": "Sunforge Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
+    "celestial": {"name": "Celestial Rod", "price": None, "kind": "craft", "catch_control": 0.0, "discovery": 0.0},
+    "treasure": {"name": "Treasure Fishing Rod", "price": None, "kind": "treasure", "catch_control": 0.0, "discovery": 0.0},
+}
+# Playtest starting weights only. These are configuration defaults, not final
+# economy approvals. The user can tune them before release.
+_FISH_REWARD_WEIGHTS = {"fish": 97.5, "sea_grass": 2.25, "treasure_chest": 0.25}
+_FISH_CHEST_TIERS = {
+    "common": {"label": "Common", "emoji": "🟫", "weight": 72, "catnip": (100, 250), "bait": "normal"},
+    "rare": {"label": "Rare", "emoji": "🟦", "weight": 20, "catnip": (250, 600), "bait": "glow"},
+    "epic": {"label": "Epic", "emoji": "🟪", "weight": 7, "catnip": (600, 1200), "bait": "tide"},
+    "legendary": {"label": "Legendary", "emoji": "🟨", "weight": 1, "catnip": (1200, 2500), "bait": "moon"},
+}
+_FISH_CHEST_COLLECTIBLES = {
+    "common": "Old Coin", "rare": "Pearl Fragment",
+    "epic": "Ancient Scale", "legendary": "Abyssal Pearl",
+}
+_FISH_ACTIONS = ("reel", "hold", "ease")
+_FISH_BEHAVIOURS = (
+    ("pulling hard", "ease"),
+    ("getting tired", "reel"),
+    ("moving sideways", "hold"),
+)
+_FISH_HOOK_SECONDS = 5
+_FISH_TURN_SECONDS = 8
+_FISH_BITE_MIN_SECONDS = 6
+_FISH_BITE_MAX_SECONDS = 13
+_FISH_LOCKS = {}
+_WLF_PURCHASE_LOCKS = {}  # Compatibility lock used by the Adventure story.
+_FISH_LEGACY_AREAS = (
+    "whispering_woods", "quiet_shore", "stoneback_highlands",
+    "moonlit_marsh", "frostfall_pass", "forgotten_ruins",
+)
+_FISH_LEGACY_AREA_LABELS = (
+    "Whispering Woods", "Quiet Shore", "Stoneback Highlands",
+    "Moonlit Marsh", "Frostfall Pass", "Forgotten Ruins",
+)
+
+def _fish_root():
+    return advanced_features_data.setdefault("wildlands_fishing_v1", {})
+
+def _fish_server(guild_id):
+    server = _fish_root().setdefault(str(int(guild_id)), {})
+    server.setdefault("members", {})
+    return server
+
+def _fish_legacy_key_map():
+    mapping = {}
+    for area_index, area in enumerate(_FISH_LEGACY_AREAS):
+        for rarity_index, rarity in enumerate(_FISH_RARITIES):
+            name = _FISH_NAMES_BY_RARITY[rarity][area_index]
+            mapping[f"{area}:{rarity_index}"] = _fish_slug(name)
+    return mapping
+
+_FISH_LEGACY_KEYS = _fish_legacy_key_map()
+
+def _fish_migrate_player(player):
+    """Convert old region-keyed fish records into the universal 36-fish catalog."""
+    if not isinstance(player, dict) or int(player.get("fishing_schema", 0) or 0) >= 2:
+        return player
+    def canonical(key):
+        raw = str(key)
+        if raw in _FISH_CATALOG:
+            return raw
+        if raw in _FISH_LEGACY_KEYS:
+            return _FISH_LEGACY_KEYS[raw]
+        return raw
+    old_fish = player.get("fish", {})
+    migrated_fish = {}
+    if isinstance(old_fish, dict):
+        for key, count in old_fish.items():
+            new_key = canonical(key)
+            try:
+                migrated_fish[new_key] = migrated_fish.get(new_key, 0) + max(0, int(count))
+            except (TypeError, ValueError):
+                continue
+    player["fish"] = migrated_fish
+    player["seen"] = list(dict.fromkeys(
+        canonical(key) for key in player.get("seen", [])
+        if canonical(key) in _FISH_CATALOG
+    ))
+    book = player.setdefault("collection_book", {})
+    species = book.setdefault("species", {})
+    migrated_species = {}
+    for key, record in list(species.items()):
+        new_key = canonical(key)
+        if new_key not in _FISH_CATALOG or not isinstance(record, dict):
+            continue
+        if new_key not in migrated_species:
+            migrated_species[new_key] = _fish_copy.deepcopy(record)
+        else:
+            current = migrated_species[new_key]
+            current["catches"] = max(0, int(current.get("catches", 0))) + max(0, int(record.get("catches", 0)))
+            old_big = record.get("biggest_kg")
+            if old_big is not None and (current.get("biggest_kg") is None or float(old_big) > float(current["biggest_kg"])):
+                current["biggest_kg"] = old_big
+    book["species"] = migrated_species
+    for record_name in ("biggest_catch", "rarest_catch"):
+        record = book.get(record_name)
+        if isinstance(record, dict) and record.get("fish_key"):
+            record["fish_key"] = canonical(record["fish_key"])
+    book.pop("regional_milestones", None)
+    book.setdefault("milestones_claimed", [])
+    book.setdefault("badges", [])
+    player["rod"] = {"twig": "woodland", "silver": "silverstream"}.get(player.get("rod"), player.get("rod", "woodland"))
+    player["rods"] = list(dict.fromkeys(
+        {"twig": "woodland", "silver": "silverstream"}.get(r, r)
+        for r in player.get("rods", ["woodland"])
+        if {"twig": "woodland", "silver": "silverstream"}.get(r, r) in _FISH_RODS
+    ))
+    if "woodland" not in player["rods"]:
+        player["rods"].insert(0, "woodland")
+    if player["rod"] not in player["rods"]:
+        player["rod"] = "woodland"
+    player.setdefault("bait", {"normal": 10})
+    player.setdefault("treasure_chests", {})
+    player.setdefault("treasure_items", {})
+    player.setdefault("sea_grass", 0)
+    player.setdefault("fishing_stats", {
+        "attempts": 0, "catches": 0, "escapes": 0, "treasure_chests": 0,
+        "sea_grass": 0, "fish_sold": 0, "catnip_earned": 0, "total_weight_kg": 0.0,
+    })
+    player.setdefault("fishing_session", None)
+    player["location"] = "the_fishing_grounds"
+    player["rod_broken"] = False
+    player["fishing_schema"] = 2
+    return player
+
+def _wlf_player(guild_id, user_id):
+    player = _fish_server(guild_id)["members"].setdefault(str(int(user_id)), {})
+    _fish_migrate_player(player)
+    player.setdefault("areas", [])  # Historical Adventure-story metadata only; never used as fishing locations.
+    return player
+
+def _wlf_area(area_id):
+    """Compatibility for old story prose; these labels are not fishing locations."""
+    try:
+        index = _FISH_LEGACY_AREAS.index(str(area_id))
+        return (str(area_id), _FISH_LEGACY_AREA_LABELS[index], "", None)
+    except ValueError:
+        return ("the_fishing_grounds", "The Fishing Grounds", "", None)
+
+async def _wlf_award_story_access(interaction, kind="bait", guild_id=None):
+    return "\n🎣 Fishing is now available to everyone through the single /fish interface."
+
+async def _wlf_attempt_merchant(guild, *, finder=None, announce_channel=None, chance=0.12):
+    return ""
+
+def _fish_eligible(bait_id):
+    bait = _FISH_BAITS.get(str(bait_id))
+    if not bait:
+        return []
+    allowed = set(bait["fish"])
+    return [key for key, fish in _FISH_CATALOG.items() if fish["name"] in allowed]
+
+def _fish_roll_target(bait_id, discovery_bonus=0.0):
+    """Choose an eligible fish; rarity weights are renormalised to the bait pool."""
+    eligible = _fish_eligible(bait_id)
+    if not eligible:
+        return None
+    available = {key for key in eligible}
+    weights = []
+    rarities = []
+    for rarity, base in zip(_FISH_RARITIES, _FISH_RARITY_WEIGHTS):
+        if any(_FISH_CATALOG[key]["rarity"] == rarity for key in available):
+            rarities.append(rarity)
+            weights.append(base)
+    bonus = max(0.0, min(0.10, float(discovery_bonus or 0.0)))
+    if weights and bonus:
+        weights[0] = max(0.01, weights[0] * (1.0 - bonus))
+        for index in range(1, len(weights)):
+            weights[index] *= 1.0 + bonus
+    rarity = _fish_random.choices(rarities, weights=weights, k=1)[0]
+    pool = [key for key in eligible if _FISH_CATALOG[key]["rarity"] == rarity]
+    return _fish_random.choice(pool)
+
+def _fish_roll_reward_category(pet=None):
+    weights = dict(_FISH_REWARD_WEIGHTS)
+    if pet and pet.get("ability") == "treasure_hunter":
+        weights["treasure_chest"] += max(0.0, float(pet.get("value", 0.0)) * 100.0)
+        weights["fish"] = max(0.0, weights["fish"] - max(0.0, float(pet.get("value", 0.0)) * 100.0))
+    return _fish_random.choices(tuple(weights), weights=tuple(weights.values()), k=1)[0]
+
+def _fish_new_session(guild_id, user_id, bait_id):
+    player = _wlf_player(guild_id, user_id)
+    if not _fish_eligible(bait_id):
+        raise ValueError("That bait cannot attract any fish.")
+    if int(player.get("bait", {}).get(bait_id, 0)) < 1:
+        raise ValueError("You do not have that bait.")
+    pet_fn = globals().get("_collectible_pet_ability")
+    pet = pet_fn(guild_id, user_id) if callable(pet_fn) else {}
+    category = _fish_roll_reward_category(pet)
+    rod = _FISH_RODS.get(player.get("rod"), _FISH_RODS["woodland"])
+    target = _fish_roll_target(bait_id, rod.get("discovery", 0.0) + (pet.get("value", 0.0) if pet.get("ability") == "rare_fish" else 0.0)) if category == "fish" else None
+    rarity = _FISH_CATALOG[target]["rarity"] if target else ("Epic" if category == "treasure_chest" else "Common")
+    difficulty = {"Common": 2, "Uncommon": 3, "Rare": 4, "Epic": 5, "Legendary": 6, "Mythical": 7}
+    return {
+        "id": f"{guild_id}-{user_id}-{_fish_time.time_ns()}",
+        "phase": "waiting", "started_at": _fish_time.time(),
+        "bait": bait_id, "category": category, "fish_key": target,
+        "rarity": rarity, "stamina": difficulty[rarity] * 10,
+        "max_stamina": difficulty[rarity] * 10, "tension": 45,
+        "turn": 0, "behaviour": None,
+    }
+
+def _fish_apply_action(session, action, *, catch_control=0.0):
+    """Apply one clue/action pair. Returns whether the action was correct."""
+    behaviour = session.get("behaviour")
+    expected = next((right for clue, right in _FISH_BEHAVIOURS if clue == behaviour), None)
+    correct = action == expected
+    control = max(0.0, min(0.20, float(catch_control or 0.0)))
+    if correct:
+        stamina_loss = {"reel": 20, "hold": 12, "ease": 10}[action]
+        tension_change = {"reel": 10, "hold": -7, "ease": -18}[action]
+        session["stamina"] -= stamina_loss
+        session["tension"] += tension_change
+    else:
+        session["stamina"] = min(session["max_stamina"], session["stamina"] + 3)
+        session["tension"] += 20 * (1.0 - control)
+    session["tension"] = max(0, min(100, int(round(session["tension"]))))
+    session["turn"] = int(session.get("turn", 0)) + 1
+    return correct
+
+def _fish_record_catch(player, fish_key, *, bait, rod):
+    fish = _FISH_CATALOG[fish_key]
+    low, high = fish["weight_range"]
+    weight = round(_fish_random.uniform(low, high), 2)
+    owned = player.setdefault("fish", {})
+    owned[fish_key] = int(owned.get(fish_key, 0)) + 1
+    seen = player.setdefault("seen", [])
+    is_new = fish_key not in seen
+    if is_new:
+        seen.append(fish_key)
+    book = player.setdefault("collection_book", {})
+    species = book.setdefault("species", {})
+    record = species.setdefault(fish_key, {
+        "first_discovered_at": int(_fish_time.time()) if is_new else None,
+        "first_discovery_known": bool(is_new), "catches": 0,
+        "biggest_kg": None, "biggest_at": None,
+    })
+    record["catches"] = int(record.get("catches", 0)) + 1
+    if record.get("biggest_kg") is None or weight > float(record["biggest_kg"]):
+        record["biggest_kg"] = weight
+        record["biggest_at"] = int(_fish_time.time())
+    book["total_catches"] = int(book.get("total_catches", 0)) + 1
+    book.setdefault("badges", [])
+    book.setdefault("milestones_claimed", [])
+    milestones = []
+    for threshold, badge, title in (
+        (1, "First Cast", "First Catcher"), (6, "Local Regular", "Local Legend"),
+        (12, "Waters Wanderer", "Waters Wanderer"), (18, "Deepwater Hunter", "Deepwater Hunter"),
+        (24, "Rarity Seeker", "Rarity Seeker"), (30, "Master Angler", "Master Angler"),
+        (36, "The Complete Angler", "The Complete Angler"),
+    ):
+        marker = f"species_{threshold}"
+        if len(seen) >= threshold and marker not in book["milestones_claimed"]:
+            book["milestones_claimed"].append(marker)
+            if badge not in book["badges"]:
+                book["badges"].append(badge)
+            player.setdefault("collection_titles", [])
+            if title not in player["collection_titles"]:
+                player["collection_titles"].append(title)
+            milestones.append(title)
+    biggest = book.get("biggest_catch")
+    if biggest is None or weight > float(biggest.get("weight_kg", 0)):
+        book["biggest_catch"] = {"fish_key": fish_key, "weight_kg": weight, "caught_at": int(_fish_time.time()), "bait": bait, "rod": rod}
+    stats = player.setdefault("fishing_stats", {})
+    stats["catches"] = int(stats.get("catches", 0)) + 1
+    stats["total_weight_kg"] = round(float(stats.get("total_weight_kg", 0.0)) + weight, 2)
+    return {"weight": weight, "new": is_new, "milestones": milestones}
+
+def _fish_finish_reward(guild_id, user_id, player, session):
+    category = session["category"]
+    stats = player.setdefault("fishing_stats", {})
+    if category == "fish":
+        fish_key = session["fish_key"]
+        pet_fn = globals().get("_collectible_pet_ability")
+        pet = pet_fn(guild_id, user_id) if callable(pet_fn) else {}
+        count = 1
+        if pet.get("ability") == "penguin" and _fish_random.random() < float(pet.get("value", 0.0)):
+            count = 2
+        # Record the first catch and any extra copy separately so weight records
+        # reflect actual specimens rather than a single shared weight.
+        result = _fish_record_catch(player, fish_key, bait=session["bait"], rod=player.get("rod", "woodland"))
+        if count == 2:
+            extra = _fish_record_catch(player, fish_key, bait=session["bait"], rod=player.get("rod", "woodland"))
+            result["weight"] = max(result["weight"], extra["weight"])
+        return {"category": "fish", "fish": _FISH_CATALOG[fish_key], "count": count, **result}
+    if category == "sea_grass":
+        amount = _fish_random.randint(1, 2)
+        player["sea_grass"] = int(player.get("sea_grass", 0)) + amount
+        stats["sea_grass"] = int(stats.get("sea_grass", 0)) + amount
+        return {"category": "sea_grass", "amount": amount}
+    tier = _fish_random.choices(tuple(_FISH_CHEST_TIERS), weights=[_FISH_CHEST_TIERS[k]["weight"] for k in _FISH_CHEST_TIERS], k=1)[0]
+    chests = player.setdefault("treasure_chests", {})
+    chests[tier] = int(chests.get(tier, 0)) + 1
+    stats["treasure_chests"] = int(stats.get("treasure_chests", 0)) + 1
+    return {"category": "treasure_chest", "tier": tier, "chest": _FISH_CHEST_TIERS[tier]}
+
+def _fish_embed(title, description, *, footer="The Fishing Grounds"):
+    embed = discord.Embed(title=str(title)[:256], description=str(description)[:3900], color=0xD89138)
+    embed.set_author(name="🐈 CINNAMON · THE FISHING GROUNDS")
+    embed.set_footer(text=footer)
+    return embed
+
+class _FishView(discord.ui.View):
+    def __init__(self, guild_id, user_id):
+        super().__init__(timeout=240)
+        self.guild_id, self.user_id = int(guild_id), int(user_id)
+        self.page = "home"
+        self.page_index = 0
+        self.selected = None
+        self.phase = "menu"
+        self.message = None
+        self.session_id = None
+        self.configure()
+
+    def player(self):
+        return _wlf_player(self.guild_id, self.user_id)
+
+    def lock(self):
+        return _FISH_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+
+    async def interaction_check(self, interaction):
+        if not interaction.guild or interaction.guild.id != self.guild_id or interaction.user.id != self.user_id:
+            await interaction.response.send_message("🐈 This fishing interface belongs to another angler.", ephemeral=True)
+            return False
+        return True
+
+    def configure(self):
+        self.clear_items()
+        if self.phase == "menu":
+            if self.page == "home":
+                options = [
+                    ("start", "Start Fishing", "Cast your line and play the fishing minigame"),
+                    ("rod", "Select Rod", "Equip or browse fishing rods"),
+                    ("bait", "Select Bait", "Choose bait and buy available bait"),
+                    ("journal", "Fishing Journal", "Track all 36 fish"),
+                    ("inventory", "Inventory", "Fish, bait, Sea Grass and treasure"),
+                    ("crafting", "Crafting", "Rod and thread crafting"),
+                    ("stats", "Fishing Stats", "Your fishing records"),
+                    ("chests", "Treasure Chests", "View and open collected chests"),
+                ]
+                self.add_item(discord.ui.Select(
+                    placeholder="Choose a Fishing Grounds activity",
+                    options=[discord.SelectOption(label=label, value=value, description=desc) for value, label, desc in options],
+                    row=0))
+                self.children[-1].callback = self.navigate
+            elif self.page == "rod":
+                options = [discord.SelectOption(label=cfg["name"], value=key,
+                    description=("Owned" if key in self.player().get("rods", []) else
+                                 f"{cfg['price']:,} Catnip" if cfg["price"] is not None else "Crafting / treasure unlock")) 
+                    for key, cfg in _FISH_RODS.items()]
+                select = discord.ui.Select(placeholder="Choose a rod", options=options[:25], row=0)
+                select.callback = self.choose_rod
+                self.add_item(select)
+                self.add_item(discord.ui.Button(label="Equip / Buy", style=discord.ButtonStyle.success, custom_id="fish:rod:confirm", row=1))
+                self.children[-1].callback = self.confirm_rod
+            elif self.page == "bait":
+                options = [discord.SelectOption(label=cfg["name"], value=key,
+                    description=(f"Owned: {int(self.player().get('bait', {}).get(key, 0))}" if cfg["enabled"] else "Awaiting price and source approval"))
+                    for key, cfg in _FISH_BAITS.items()]
+                select = discord.ui.Select(placeholder="Choose bait", options=options, row=0)
+                select.callback = self.choose_bait
+                self.add_item(select)
+                self.add_item(discord.ui.Button(label="Buy 10 / Select", style=discord.ButtonStyle.success, row=1))
+                self.children[-1].callback = self.confirm_bait
+            elif self.page == "journal":
+                start = self.page_index * 6
+                entries = list(_FISH_CATALOG.items())[start:start + 6]
+                self.add_item(discord.ui.Button(label="Previous", style=discord.ButtonStyle.secondary, disabled=self.page_index == 0, row=1))
+                self.children[-1].callback = self.previous_page
+                self.add_item(discord.ui.Button(label="Next", style=discord.ButtonStyle.primary, disabled=start + 6 >= len(_FISH_CATALOG), row=1))
+                self.children[-1].callback = self.next_page
+            elif self.page == "chests":
+                tiers = [discord.SelectOption(label=cfg["label"], value=key,
+                    description=f"Owned: {int(self.player().get('treasure_chests', {}).get(key, 0))}")
+                    for key, cfg in _FISH_CHEST_TIERS.items()]
+                select = discord.ui.Select(placeholder="Choose a chest to open", options=tiers, row=0)
+                select.callback = self.choose_chest
+                self.add_item(select)
+                self.add_item(discord.ui.Button(label="Open 1 Chest", style=discord.ButtonStyle.success, row=1))
+                self.children[-1].callback = self.open_chest
+            else:
+                self.add_item(discord.ui.Button(label="Back to Fishing Grounds", style=discord.ButtonStyle.secondary))
+                self.children[-1].callback = self.back_home
+                if self.page == "inventory":
+                    self.add_item(discord.ui.Button(label="Sell selected fish", style=discord.ButtonStyle.success, disabled=True))
+                if self.page == "crafting":
+                    self.add_item(discord.ui.Button(label="Crafting recipes pending approval", style=discord.ButtonStyle.secondary, disabled=True))
+        elif self.phase == "bite":
+            button = discord.ui.Button(label="HOOK!", emoji="⚡", style=discord.ButtonStyle.danger)
+            button.callback = self.hook
+            self.add_item(button)
+        elif self.phase == "fight":
+            for label, action, emoji in (("REEL", "reel", "🎣"), ("HOLD", "hold", "✋"), ("EASE", "ease", "↘️")):
+                button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.primary)
+                async def callback(interaction, chosen=action):
+                    await self.fight(interaction, chosen)
+                button.callback = callback
+                self.add_item(button)
+        elif self.phase == "result":
+            button = discord.ui.Button(label="Return to Fishing Grounds", style=discord.ButtonStyle.success)
+            button.callback = self.back_home
+            self.add_item(button)
+
+    def render(self):
+        player = self.player()
+        if self.phase == "bite":
+            return _fish_embed("❗ SOMETHING BITES!", f"Your rod jerks! Press **HOOK!** within {_FISH_HOOK_SECONDS} seconds.")
+        if self.phase == "fight":
+            state = player.get("fishing_session") or {}
+            clue = state.get("behaviour", "moving")
+            return _fish_embed("🐟 Fish on the line!",
+                f"**The fish is {clue}.**\n\n"
+                f"**Fish stamina:** {max(0, state.get('stamina', 0))}/{state.get('max_stamina', 0)}\n"
+                f"**Line tension:** {state.get('tension', 0)}/100\n"
+                f"**Turn:** {state.get('turn', 0)}\n\n"
+                f"Choose the correct response: **REEL**, **HOLD**, or **EASE**.\n"
+                f"You have **{_FISH_TURN_SECONDS} seconds** to react.")
+        if self.phase == "result":
+            return self.result_embed
+        if self.page == "home":
+            rod = _FISH_RODS.get(player.get("rod"), _FISH_RODS["woodland"])
+            bait_id = player.get("selected_bait", "normal")
+            bait = _FISH_BAITS.get(bait_id, _FISH_BAITS["normal"])
+            discovered = len(set(player.get("seen", [])) & set(_FISH_CATALOG))
+            return _fish_embed("🎣 The Fishing Grounds",
+                f"**Location:** The Fishing Grounds\n"
+                f"**Fishing rod:** {rod['name']}\n"
+                f"**Selected bait:** {bait['name']} ×{int(player.get('bait', {}).get(bait_id, 0))}\n"
+                f"**Fish discovered:** {discovered}/36\n\n"
+                "Cast your line, manage your gear, browse your journal, or check your fishing records.")
+        if self.page == "rod":
+            rod = self.selected or player.get("rod", "woodland")
+            cfg = _FISH_RODS.get(rod, _FISH_RODS["woodland"])
+            owned = rod in player.get("rods", [])
+            return _fish_embed("🪝 Fishing Rods",
+                f"**Selected:** {cfg['name']}\n"
+                f"**Status:** {'Owned' if owned else 'Available to buy' if cfg['kind'] == 'shop' else 'Crafting / treasure unlock'}\n"
+                f"**Catch Control:** {cfg['catch_control']:.1f}\n**Discovery:** {cfg['discovery']:.1f}\n\n"
+                "Silverstream costs 1,250 Catnip. Starlit costs 5,500 Catnip. Higher rods use the planned crafting progression.")
+        if self.page == "bait":
+            bait_id = self.selected or player.get("selected_bait", "normal")
+            cfg = _FISH_BAITS.get(bait_id, _FISH_BAITS["normal"])
+            return _fish_embed("🪱 Fishing Bait",
+                f"**Selected:** {cfg['name']}\n"
+                f"**Owned:** {int(player.get('bait', {}).get(bait_id, 0))}\n"
+                f"**Price:** {str(cfg['price']) + ' Catnip' if cfg['price'] is not None else 'Not approved yet'}\n"
+                f"**Eligible fish:** {len(_fish_eligible(bait_id))}\n\n"
+                "Choose a bait to equip it. Existing bait prices are preserved.")
+        if self.page == "journal":
+            start = self.page_index * 6
+            rows = []
+            for key, fish in list(_FISH_CATALOG.items())[start:start + 6]:
+                found = key in player.get("seen", [])
+                record = player.get("collection_book", {}).get("species", {}).get(key, {})
+                rows.append(f"{'✅' if found else '🔒'} **{fish['name']}** · {fish['rarity']}" +
+                    (f" · Caught {int(record.get('catches', 0))} · Best {record.get('biggest_kg') or '—'} kg" if found else ""))
+            return _fish_embed(f"📖 Fishing Journal · {start + 1}–{min(start + 6, 36)} of 36",
+                "\n".join(rows) + "\n\nAccepted bait information is revealed after discovery.")
+        if self.page == "inventory":
+            fish_lines = [f"🐟 **{_FISH_CATALOG[k]['name']}** ×{int(v)}" for k, v in player.get("fish", {}).items()
+                if k in _FISH_CATALOG and int(v) > 0]
+            bait_lines = [f"🪱 {cfg['name']} ×{int(player.get('bait', {}).get(key, 0))}" for key, cfg in _FISH_BAITS.items()]
+            return _fish_embed("🎒 Fishing Inventory",
+                ("\n".join(fish_lines) or "No fish yet.") + "\n\n" + "\n".join(bait_lines) +
+                f"\n\n🌿 Sea Grass ×{int(player.get('sea_grass', 0))}")
+        if self.page == "stats":
+            stats = player.get("fishing_stats", {})
+            return _fish_embed("📊 Fishing Statistics",
+                f"**Attempts:** {int(stats.get('attempts', 0))}\n"
+                f"**Successful catches:** {int(stats.get('catches', 0))}\n"
+                f"**Escaped fish:** {int(stats.get('escapes', 0))}\n"
+                f"**Treasure Chests:** {int(stats.get('treasure_chests', 0))}\n"
+                f"**Sea Grass collected:** {int(stats.get('sea_grass', 0))}\n"
+                f"**Fish sold:** {int(stats.get('fish_sold', 0))}\n"
+                f"**Catnip earned:** {int(stats.get('catnip_earned', 0)):,}\n"
+                f"**Total weight:** {float(stats.get('total_weight_kg', 0.0)):.2f} kg")
+        if self.page == "chests":
+            lines = [f"{cfg['emoji']} **{cfg['label']}** ×{int(player.get('treasure_chests', {}).get(key, 0))}" for key, cfg in _FISH_CHEST_TIERS.items()]
+            items = player.get("treasure_items", {})
+            lines.extend(f"💎 {name} ×{int(count)}" for name, count in items.items() if int(count) > 0)
+            return _fish_embed("🧰 Fishing Treasure", "\n".join(lines) or "No treasure collected yet.")
+        return _fish_embed("🧵 Fishing Crafting", "Rod and thread crafting will be enabled after the remaining recipes and material sources are approved.")
+
+    async def navigate(self, interaction):
+        choice = interaction.data["values"][0]
+        if choice == "start":
+            return await self.start_fishing(interaction)
+        self.page = choice
+        self.selected = None
+        self.page_index = 0
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def back_home(self, interaction):
+        self.page, self.phase, self.selected = "home", "menu", None
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def choose_rod(self, interaction):
+        self.selected = interaction.data["values"][0]
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def confirm_rod(self, interaction):
+        player = self.player()
+        key = self.selected or player.get("rod", "woodland")
+        cfg = _FISH_RODS[key]
+        if key in player.get("rods", []):
+            player["rod"] = key
+        elif cfg["kind"] == "shop" and cfg["price"] is not None:
+            lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+            async with lock:
+                balance = economy_balance(self.guild_id, self.user_id)
+                if balance < cfg["price"]:
+                    return await interaction.response.send_message("Not enough Catnip for that rod.", ephemeral=True)
+                before = _fish_copy.deepcopy(player)
+                old_balance = economy_balances.get((self.guild_id, self.user_id), balance)
+                economy_balances[(self.guild_id, self.user_id)] = balance - cfg["price"]
+                player.setdefault("rods", []).append(key)
+                player["rod"] = key
+                if not await bd_save_data():
+                    player.clear(); player.update(before)
+                    economy_balances[(self.guild_id, self.user_id)] = old_balance
+                    return await interaction.response.send_message("Purchase could not be saved; no rod was purchased.", ephemeral=True)
+        else:
+            return await interaction.response.send_message("That rod is not available yet. Its crafting recipe or treasure unlock is still pending.", ephemeral=True)
+        if not await bd_save_data():
+            return await interaction.response.send_message("I couldn't save your rod selection. Please try again.", ephemeral=True)
+        self.page = "home"; self.selected = None; self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def choose_bait(self, interaction):
+        self.selected = interaction.data["values"][0]
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def confirm_bait(self, interaction):
+        player = self.player()
+        key = self.selected or player.get("selected_bait", "normal")
+        cfg = _FISH_BAITS[key]
+        if not cfg["enabled"]:
+            return await interaction.response.send_message("This bait's price and acquisition source have not been approved yet.", ephemeral=True)
+        if int(player.get("bait", {}).get(key, 0)) > 0:
+            player["selected_bait"] = key
+            if not await bd_save_data():
+                return await interaction.response.send_message("I couldn't save your bait selection.", ephemeral=True)
+        else:
+            quantity = 10
+            cost = int(cfg["price"]) * quantity
+            balance = economy_balance(self.guild_id, self.user_id)
+            if balance < cost:
+                return await interaction.response.send_message(f"You need {cost:,} Catnip to buy 10 {cfg['name']}.", ephemeral=True)
+            before = _fish_copy.deepcopy(player)
+            old_balance = economy_balances.get((self.guild_id, self.user_id), balance)
+            economy_balances[(self.guild_id, self.user_id)] = balance - cost
+            player.setdefault("bait", {})[key] = int(player.get("bait", {}).get(key, 0)) + quantity
+            player["selected_bait"] = key
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                economy_balances[(self.guild_id, self.user_id)] = old_balance
+                return await interaction.response.send_message("Bait purchase could not be saved; your Catnip and inventory were restored.", ephemeral=True)
+        self.page = "home"; self.selected = None; self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def previous_page(self, interaction):
+        self.page_index = max(0, self.page_index - 1)
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def next_page(self, interaction):
+        self.page_index = min(5, self.page_index + 1)
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def choose_chest(self, interaction):
+        self.selected = interaction.data["values"][0]
+        self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def open_chest(self, interaction):
+        tier = self.selected
+        if tier not in _FISH_CHEST_TIERS:
+            return await interaction.response.send_message("Choose a chest first.", ephemeral=True)
+        player = self.player()
+        chests = player.setdefault("treasure_chests", {})
+        if int(chests.get(tier, 0)) < 1:
+            return await interaction.response.send_message("You don't own a chest of that tier.", ephemeral=True)
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+        async with lock:
+            before = _fish_copy.deepcopy(player)
+            balance_key = (self.guild_id, self.user_id)
+            old_balance = economy_balances.get(balance_key, economy_balance(*balance_key))
+            cfg = _FISH_CHEST_TIERS[tier]
+            outcome = _fish_random.choices(("catnip", "bait", "collectible", "rod"), weights=(62, 25, 11, 2), k=1)[0]
+            message = ""
+            if outcome == "catnip":
+                amount = _fish_random.randint(*cfg["catnip"])
+                economy_balances[balance_key] = economy_balance(*balance_key) + amount
+                message = f"🌿 +{amount:,} Catnip"
+            elif outcome == "bait":
+                amount = _fish_random.randint(1, 3)
+                bait_id = cfg["bait"]
+                player.setdefault("bait", {})[bait_id] = int(player["bait"].get(bait_id, 0)) + amount
+                message = f"🪱 {amount}× {_FISH_BAITS[bait_id]['name']}"
+            elif outcome == "collectible":
+                item = _FISH_CHEST_COLLECTIBLES[tier]
+                items = player.setdefault("treasure_items", {})
+                items[item] = int(items.get(item, 0)) + 1
+                message = f"💎 {item}"
+            else:
+                if "treasure" in player.setdefault("rods", []):
+                    message = "✨ The chest contained a Treasure Rod charm, but you already own the Treasure Fishing Rod."
+                    items = player.setdefault("treasure_items", {})
+                    items["Treasure Rod Charm"] = int(items.get("Treasure Rod Charm", 0)) + 1
+                else:
+                    player["rods"].append("treasure")
+                    message = "🎣 You discovered the **Treasure Fishing Rod**!"
+            chests[tier] -= 1
+            if chests[tier] <= 0:
+                chests.pop(tier, None)
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                economy_balances[balance_key] = old_balance
+                return await interaction.response.send_message("Chest opening could not be saved; your chest and rewards were restored.", ephemeral=True)
+        self.page = "chests"; self.selected = None; self.configure()
+        await interaction.response.edit_message(embed=_fish_embed("🎁 Treasure Chest Opened", message), view=self)
+
+    async def start_fishing(self, interaction):
+        player = self.player()
+        bait_id = player.get("selected_bait", "normal")
+        if player.get("fishing_session"):
+            old = player["fishing_session"]
+            if _fish_time.time() - float(old.get("started_at", 0)) > 180:
+                if old.get("phase") == "waiting":
+                    player.setdefault("bait", {})[old.get("bait", "normal")] = int(player.get("bait", {}).get(old.get("bait", "normal"), 0)) + 1
+                player["fishing_session"] = None
+            else:
+                return await interaction.response.send_message("You already have an active fishing encounter.", ephemeral=True)
+        if int(player.get("bait", {}).get(bait_id, 0)) < 1:
+            return await interaction.response.send_message("You're out of selected bait. Open Select Bait to buy more.", ephemeral=True)
+        try:
+            session = _fish_new_session(self.guild_id, self.user_id, bait_id)
+        except ValueError as exc:
+            return await interaction.response.send_message(str(exc), ephemeral=True)
+        before = _fish_copy.deepcopy(player)
+        player["bait"][bait_id] -= 1
+        player["fishing_session"] = session
+        stats = player.setdefault("fishing_stats", {})
+        stats["attempts"] = int(stats.get("attempts", 0)) + 1
+        if not await bd_save_data():
+            player.clear(); player.update(before)
+            return await interaction.response.send_message("Fishing attempt could not be saved. No bait was consumed.", ephemeral=True)
+        self.phase = "waiting"
+        self.configure()
+        await interaction.response.edit_message(embed=_fish_embed("🌊 The Fishing Grounds", "Your line is in the water. Wait for a bite..."), view=self)
+        _fish_asyncio.create_task(self.bite_after(_fish_random.randint(_FISH_BITE_MIN_SECONDS, _FISH_BITE_MAX_SECONDS)))
+
+    async def bite_after(self, seconds):
+        await _fish_asyncio.sleep(seconds)
+        async with self.lock():
+            state = self.player().get("fishing_session")
+            if not state or state.get("id") != self.session_id and self.session_id:
+                return
+            if state.get("phase") != "waiting":
+                return
+            state["phase"] = "bite"
+            self.phase = "bite"
+            self.configure()
+            await bd_save_data()
+        if self.message:
+            try:
+                await self.message.edit(embed=self.render(), view=self)
+            except discord.HTTPException:
+                pass
+        _fish_asyncio.create_task(self.deadline("bite", _FISH_HOOK_SECONDS))
+
+    async def deadline(self, phase, seconds):
+        await _fish_asyncio.sleep(seconds)
+        async with self.lock():
+            player = self.player()
+            state = player.get("fishing_session")
+            if not state or state.get("phase") != phase:
+                return
+            player["fishing_session"] = None
+            player.setdefault("fishing_stats", {})["escapes"] = int(player["fishing_stats"].get("escapes", 0)) + 1
+            self.phase = "result"
+            self.result_embed = _fish_embed("💨 The fish got away!", "You didn't react in time. The bait was consumed, but no reward was found.")
+            self.configure()
+            await bd_save_data()
+        if self.message:
+            try:
+                await self.message.edit(embed=self.render(), view=self)
+            except discord.HTTPException:
+                pass
+
+    async def hook(self, interaction):
+        async with self.lock():
+            player = self.player()
+            state = player.get("fishing_session")
+            if not state or state.get("phase") != "bite":
+                return await interaction.response.send_message("That bite has already passed.", ephemeral=True)
+            state["phase"] = "fight"
+            state["behaviour"] = _fish_random.choice(_FISH_BEHAVIOURS)[0]
+            self.phase = "fight"
+            self.configure()
+            if not await bd_save_data():
+                state["phase"] = "bite"
+                self.phase = "bite"
+                return await interaction.response.send_message("I couldn't save the hook. Try again.", ephemeral=True)
+        await interaction.response.edit_message(embed=self.render(), view=self)
+        _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS))
+
+    async def fight(self, interaction, action):
+        result = None
+        async with self.lock():
+            player = self.player()
+            state = player.get("fishing_session")
+            if not state or state.get("phase") != "fight":
+                return await interaction.response.send_message("That fishing encounter has ended.", ephemeral=True)
+            before = _fish_copy.deepcopy(player)
+            rod = _FISH_RODS.get(player.get("rod"), _FISH_RODS["woodland"])
+            correct = _fish_apply_action(state, action, catch_control=rod.get("catch_control", 0.0))
+            if state["tension"] >= 100 or state["turn"] >= 8:
+                player["fishing_session"] = None
+                player.setdefault("fishing_stats", {})["escapes"] = int(player["fishing_stats"].get("escapes", 0)) + 1
+                self.phase = "result"
+                self.result_embed = _fish_embed("💨 The fish escaped!", "The line snapped or the fish got away. Better luck next cast.")
+            elif state["stamina"] <= 0:
+                result = _fish_finish_reward(self.guild_id, self.user_id, player, state)
+                player["fishing_session"] = None
+                self.phase = "result"
+                if result["category"] == "fish":
+                    fish = result["fish"]
+                    self.result_embed = _fish_embed("🏆 Fish landed!",
+                        f"🐟 **{fish['name']}**\n**Rarity:** {fish['rarity']}\n**Weight:** {result['weight']:.2f} kg\n"
+                        f"**Sale value:** {fish['value']:,} Catnip\n" + ("📖 NEW JOURNAL ENTRY!" if result["new"] else "") +
+                        (f"\n**Collection progress:** {result['milestones']}" if result["milestones"] else ""))
+                elif result["category"] == "sea_grass":
+                    self.result_embed = _fish_embed("🌿 Sea Grass collected!", f"You found **{result['amount']} Sea Grass**. Some pets will be able to eat this resource once their compatibility is configured.")
+                else:
+                    self.result_embed = _fish_embed("🧰 Treasure discovered!", f"You found a **{result['chest']['label']} Treasure Chest**. Open it from the Treasure Chests menu.")
+            else:
+                state["behaviour"] = _fish_random.choice(_FISH_BEHAVIOURS)[0]
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                self.phase = "fight"
+                self.configure()
+                return await interaction.response.send_message("Your fishing move could not be saved. The previous encounter state was restored.", ephemeral=True)
+            self.configure()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+        if self.phase == "fight":
+            _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS))
+
+    async def on_timeout(self):
+        async with self.lock():
+            player = self.player()
+            state = player.get("fishing_session")
+            if state:
+                if state.get("phase") == "waiting":
+                    bait = state.get("bait", "normal")
+                    player.setdefault("bait", {})[bait] = int(player["bait"].get(bait, 0)) + 1
+                player["fishing_session"] = None
+                await bd_save_data()
+
+@bot.tree.command(name="fish", description="Open Cinnamon's interactive Fishing Grounds")
+@app_commands.guild_only()
+async def fish_command(interaction: discord.Interaction):
+    player = _wlf_player(interaction.guild.id, interaction.user.id)
+    if not player.get("bait"):
+        player["bait"] = {"normal": 10}
+    player.setdefault("bait", {}).setdefault("normal", 10)
+    player.setdefault("selected_bait", "normal")
+    player.setdefault("rods", ["woodland"])
+    player.setdefault("rod", "woodland")
+    player.setdefault("sea_grass", 0)
+    player.setdefault("fishing_stats", {})
+    view = _FishView(interaction.guild.id, interaction.user.id)
+    await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
+    view.message = await interaction.original_response()
