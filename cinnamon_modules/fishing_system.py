@@ -113,6 +113,8 @@ def _fish_root():
 
 def _fish_server(guild_id):
     server = _fish_root().setdefault(str(int(guild_id)), {})
+    server.pop("merchants", None)
+    server.pop("merchant_windows", None)
     server.setdefault("members", {})
     return server
 
@@ -138,6 +140,8 @@ def _fish_migrate_player(player):
             return _FISH_LEGACY_KEYS[raw]
         return raw
     old_fish = player.get("fish", {})
+    if not isinstance(old_fish, dict):
+        old_fish = {}
     migrated_fish = {}
     if isinstance(old_fish, dict):
         for key, count in old_fish.items():
@@ -149,12 +153,20 @@ def _fish_migrate_player(player):
             except (TypeError, ValueError):
                 continue
     player["fish"] = migrated_fish
+    old_seen = player.get("seen", [])
+    if not isinstance(old_seen, list):
+        old_seen = []
     player["seen"] = list(dict.fromkeys(
-        canonical(key) for key in player.get("seen", [])
-        if canonical(key) in _FISH_CATALOG
+        canonical(key) for key in old_seen if canonical(key) in _FISH_CATALOG
     ))
     book = player.setdefault("collection_book", {})
+    if not isinstance(book, dict):
+        book = {}
+        player["collection_book"] = book
     species = book.setdefault("species", {})
+    if not isinstance(species, dict):
+        species = {}
+        book["species"] = species
     migrated_species = {}
     for key, record in list(species.items()):
         new_key = canonical(key)
@@ -177,9 +189,12 @@ def _fish_migrate_player(player):
     book.setdefault("milestones_claimed", [])
     book.setdefault("badges", [])
     player["rod"] = {"twig": "woodland", "silver": "silverstream"}.get(player.get("rod"), player.get("rod", "woodland"))
+    old_rods = player.get("rods", ["woodland"])
+    if not isinstance(old_rods, list):
+        old_rods = ["woodland"]
     player["rods"] = list(dict.fromkeys(
         {"twig": "woodland", "silver": "silverstream"}.get(r, r)
-        for r in player.get("rods", ["woodland"])
+        for r in old_rods
         if {"twig": "woodland", "silver": "silverstream"}.get(r, r) in _FISH_RODS
     ))
     if "woodland" not in player["rods"]:
@@ -213,6 +228,18 @@ def _wlf_player(guild_id, user_id):
     player = _fish_server(guild_id)["members"].setdefault(str(int(user_id)), {})
     _fish_migrate_player(player)
     player.setdefault("areas", [])  # Historical Adventure-story metadata only; never used as fishing locations.
+    player.setdefault("bait", {"normal": 10})
+    player.setdefault("selected_bait", "normal")
+    player.setdefault("fish", {})
+    player.setdefault("seen", [])
+    player.setdefault("rods", ["woodland"])
+    player.setdefault("rod", "woodland")
+    player.setdefault("sea_grass", 0)
+    player.setdefault("treasure_chests", {})
+    player.setdefault("treasure_items", {})
+    player.setdefault("fishing_stats", {})
+    player.setdefault("fishing_session", None)
+    player.setdefault("location", "the_fishing_grounds")
     return player
 
 def _wlf_area(area_id):
