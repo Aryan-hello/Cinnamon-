@@ -54,6 +54,11 @@ class FishingIntegrationTests(unittest.TestCase):
         self.assertFalse((ROOT / "cinnamon_modules" / "cinnamon_adventure_fishing.py").exists())
         self.assertFalse((ROOT / "cinnamon_modules" / "cinnamon_fishing_game.py").exists())
 
+    def test_fishing_journal_shows_lifetime_records_and_collection_rewards(self):
+        fishing = FISHING.read_text(encoding="utf-8")
+        for label in ("Lifetime catches", "Biggest catch", "Rarest catch", "Collection badges", "Unlocked titles"):
+            self.assertIn(label, fishing)
+
     def test_treasure_and_kraken_hooks_are_integrated(self):
         fishing = FISHING.read_text(encoding="utf-8")
         self.assertIn('"treasure_chest": 0.25', fishing)
