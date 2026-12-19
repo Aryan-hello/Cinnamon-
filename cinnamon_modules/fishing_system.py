@@ -453,8 +453,13 @@ class _FishView(discord.ui.View):
                 select = discord.ui.Select(placeholder="Choose bait", options=options, row=0)
                 select.callback = self.choose_bait
                 self.add_item(select)
-                self.add_item(discord.ui.Button(label="Buy 10 / Select", style=discord.ButtonStyle.success, row=1))
-                self.children[-1].callback = self.confirm_bait
+                equip = discord.ui.Button(label="Equip Selected", style=discord.ButtonStyle.primary, row=1)
+                equip.callback = self.confirm_bait
+                self.add_item(equip)
+                buy = discord.ui.Button(label="Buy 10", style=discord.ButtonStyle.success, row=1,
+                    disabled=not _FISH_BAITS[self.selected or self.player().get("selected_bait", "normal")]["enabled"])
+                buy.callback = self.buy_bait
+                self.add_item(buy)
             elif self.page == "journal":
                 start = self.page_index * 6
                 self.add_item(discord.ui.Button(label="Back", style=discord.ButtonStyle.secondary, row=0))
