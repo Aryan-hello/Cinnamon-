@@ -1313,7 +1313,7 @@ class _FishView(discord.ui.View):
                         f"**Sale value:** {fish['value']:,} Catnip\n" + ("📖 NEW JOURNAL ENTRY!" if result["new"] else "") +
                         (f"\n**Collection progress:** {result['milestones']}" if result["milestones"] else ""))
                 elif result["category"] == "sea_grass":
-                    self.result_embed = _fish_embed("🌿 Sea Grass collected!", f"You found **{result['amount']} Sea Grass**. Some pets will be able to eat this resource once their compatibility is configured.")
+                    self.result_embed = _fish_embed("🌿 Sea Grass collected!", f"You found **{result['amount']} Sea Grass**. Feed it to an active Parrot, Otter, Penguin, Snow Leopard, or Kraken for **+10 pet XP**.")
                 else:
                     self.result_embed = _fish_embed("🧰 Treasure discovered!", f"You found a **{result['chest']['label']} Treasure Chest**. Open it from the Treasure Chests menu.")
             else:

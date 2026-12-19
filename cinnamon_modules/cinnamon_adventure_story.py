@@ -559,9 +559,9 @@ class _WLSChoiceView(discord.ui.View):
             await interaction.followup.send(content=opt[1]+'\n\n*Try another option; Cinnamon says we have a BILLION reasons to keep going.*',ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
             return await interaction.followup.send(embed=cinnamon_story_controls_embed('🐾 That Was... A Choice','Try another choice below.',color=_WLS_COLOR),view=_WLSChoiceView(u,self.index,self.branch,g),ephemeral=True)
         _wls_apply_choice(rec, self.index, option_idx, self.branch)
+        player=_wlf_player(g,u)
         if rec['index']<len(_WLS_SCENES):
             next_area=_WLS_SCENES[rec['index']]['area']
-            player=_wlf_player(g,u)
             if next_area not in player['areas']:
                 player['areas'].append(next_area)
         notes=opt[1]
