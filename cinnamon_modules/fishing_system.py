@@ -558,13 +558,19 @@ class _FishView(discord.ui.View):
         if self.page == "journal":
             start = self.page_index * 6
             rows = []
+            discovered = len(set(player.get("seen", [])) & set(_FISH_CATALOG))
             for key, fish in list(_FISH_CATALOG.items())[start:start + 6]:
                 found = key in player.get("seen", [])
                 record = player.get("collection_book", {}).get("species", {}).get(key, {})
-                rows.append(f"{'✅' if found else '🔒'} **{fish['name']}** · {fish['rarity']}" +
-                    (f" · Caught {int(record.get('catches', 0))} · Best {record.get('biggest_kg') or '—'} kg" if found else ""))
-            return _fish_embed(f"📖 Fishing Journal · {start + 1}–{min(start + 6, 36)} of 36",
-                "\n".join(rows) + "\n\nAccepted bait information is revealed after discovery.")
+                line = f"{'✅' if found else '🔒'} **{fish['name']}** · {fish['rarity']}"
+                if found:
+                    accepted = [bait["name"] for bait in _FISH_BAITS.values() if fish["name"] in bait["fish"]]
+                    line += (f" · Caught {int(record.get('catches', 0))}"
+                             f" · Best {record.get('biggest_kg') or '—'} kg"
+                             f"\n   Accepted bait: {', '.join(accepted)}")
+                rows.append(line)
+            return _fish_embed(f"📖 Fishing Journal · {discovered}/36 discovered · {start + 1}–{min(start + 6, 36)}",
+                "\n".join(rows) + "\n\nUndiscovered fish keep their bait information hidden.")
         if self.page == "inventory":
             fish_lines = [f"🐟 **{_FISH_CATALOG[k]['name']}** ×{int(v)}" for k, v in player.get("fish", {}).items()
                 if k in _FISH_CATALOG and int(v) > 0]
