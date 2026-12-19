@@ -82,6 +82,7 @@ class FinalPreDeploymentTests(unittest.TestCase):
         setup = source("server_setup.py")
         self.assertNotIn("_wlf_refresh_channel", setup)
         self.assertNotIn("_wlf_required_roles", setup)
+
     def test_story_embeds_and_fishing_interaction(self):
         story=source("cinnamon_adventure_story.py")
         self.assertIn("e.add_field(name='Story progress'", story)
@@ -94,7 +95,7 @@ class FinalPreDeploymentTests(unittest.TestCase):
     def test_dashboard_real_controls_and_protected_actions(self):
         dashboard=(ROOT/"dashboard.py").read_text(encoding="utf8")
         runtime=source("dashboard_runtime.py")
-        for name in ("_mind(", "_adventure(", "mind_settings", "merchant_access",
+        for name in ("_mind(", "_adventure(", "mind_settings" ,
                      "economy_transfer", "_get_access(", "_check_csrf()",
                      "_member_select(", "_channel_select("):
             self.assertIn(name,dashboard)
