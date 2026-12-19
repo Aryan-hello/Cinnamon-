@@ -74,30 +74,21 @@ class FinalPreDeploymentTests(unittest.TestCase):
         self.assertIn("21600", mind)
         self.assertIn("discord.AllowedMentions.none()", mind)
 
-    def test_merchant_staff_override_and_setup_idempotency(self):
-        fish = source("cinnamon_adventure_fishing.py")
-        self.assertIn("manual_public", fish)
-        self.assertIn('name="merchant-access"', fish)
-        self.assertIn("perms.administrator", fish)
-        self.assertIn("finder_id", fish)
-        ns=extracted("cinnamon_adventure_fishing.py", {"_wlf_active"},
-                     {"_wlf_window":lambda gid,k: {"ends_at":0,"manual_public":True},
-                      "_wlf_time":types.SimpleNamespace(time=lambda:50)})
-        self.assertTrue(ns["_wlf_active"](1,"rod"))
+    def test_fishing_no_longer_uses_merchant_channels(self):
+        fish = source("fishing_system.py")
+        self.assertIn('@bot.tree.command(name="fish"', fish)
+        self.assertIn("The Fishing Grounds", fish)
+        self.assertNotIn("merchant-access", fish)
         setup = source("server_setup.py")
-        self.assertIn("hangry_games_channel: discord.TextChannel | None = None",setup)
-        self.assertIn('await _wlf_refresh_channel(guild, merchant_kind)',setup)
-        self.assertIn('"cinnamon-mood-logs"',setup)
-        self.assertIn('channels["cinnamon-stuff-logs"]',setup)
-
+        self.assertNotIn("_wlf_refresh_channel", setup)
+        self.assertNotIn("_wlf_required_roles", setup)
     def test_story_embeds_and_fishing_interaction(self):
         story=source("cinnamon_adventure_story.py")
         self.assertIn("e.add_field(name='Story progress'", story)
         self.assertIn("e.add_field(name='Clues'", story)
-        fish=source("cinnamon_adventure_fishing.py")
-        for x in ("_WLFReelView", "Choose which bait to use", "Reel gently",
-                  "Keep steady", "YANK!", "asyncio.Lock()", "self.used = True",
-                  "No bait is spent until you reel."):
+        fish=source("fishing_system.py")
+        for x in ("class _FishView", "HOOK!", "REEL", "HOLD", "EASE",
+                  "stamina", "tension", "async def deadline", "bd_save_data"):
             self.assertIn(x,fish)
 
     def test_dashboard_real_controls_and_protected_actions(self):
@@ -107,8 +98,7 @@ class FinalPreDeploymentTests(unittest.TestCase):
                      "economy_transfer", "_get_access(", "_check_csrf()",
                      "_member_select(", "_channel_select("):
             self.assertIn(name,dashboard)
-        for name in ("cinnamon_social", "cinnamon_moods", "cinnamon_adventure_fishing",
-                     "wlf_refresh_channel", "bd_save_data"):
+        for name in ("cinnamon_social", "cinnamon_moods", "cinnamon_wildlands_fishing", "bd_save_data"):
             self.assertIn(name,runtime)
         self.assertIn("if nonce in used:", dashboard)
         self.assertIn("if before<amount:", dashboard)
