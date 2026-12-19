@@ -15,7 +15,7 @@ def load_fishing_core():
     wanted_functions = {
         "_fish_slug", "_fish_legacy_key_map", "_fish_migrate_player",
         "_fish_eligible", "_fish_roll_target", "_fish_roll_reward_category",
-        "_fish_apply_action", "_fish_record_catch",
+        "_fish_apply_action", "_fish_action_is_current", "_fish_record_catch",
     }
     wanted_assignments = {
         "_FISH_RARITIES", "_FISH_RARITY_WEIGHTS", "_FISH_WEIGHT_RANGES",
@@ -95,6 +95,13 @@ class FishingSystemTests(unittest.TestCase):
         self.assertAlmostEqual(sum(weights.values()), 100.0)
         self.assertLess(weights["treasure_chest"], weights["sea_grass"])
         self.assertEqual(self.ns["_FISH_RARITY_WEIGHTS"][-1], 0.5)
+
+    def test_stale_or_duplicate_fight_turns_are_rejected(self):
+        check = self.ns["_fish_action_is_current"]
+        session = {"phase": "fight", "turn": 3}
+        self.assertTrue(check(session, 3))
+        self.assertFalse(check(session, 2))
+        self.assertFalse(check({"phase": "bite", "turn": 3}, 3))
 
     def test_reaction_actions_change_stamina_and_tension(self):
         ns = self.ns
