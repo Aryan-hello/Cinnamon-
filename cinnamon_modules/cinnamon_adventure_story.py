@@ -1,5 +1,7 @@
 """Cinnamon Adventures: The Treasure Worth Billions — interactive story.
 
+import copy as _wls_copy
+
 Loaded after fishing_system.py by main.py. The shared
 advanced_features_data/Upstash snapshot stores story progress separately from
 existing fishing inventories and older Adventure saves. Story UI is ephemeral,
@@ -569,14 +571,30 @@ class _WLSChoiceView(discord.ui.View):
                 lock=_WLF_PURCHASE_LOCKS.setdefault(g,asyncio.Lock())
                 async with lock:
                     if not rec.get('reward_paid'):
+                        balance_key=(g,u)
+                        had_balance=balance_key in economy_balances
+                        old_balance=economy_balances.get(balance_key)
+                        before_player=_wls_copy.deepcopy(player)
+                        before_rec=_wls_copy.deepcopy(rec)
                         before=economy_balance(g,u)
-                        economy_balances[(g,u)]=before+_WLS_REWARD
+                        economy_balances[balance_key]=before+_WLS_REWARD
+                        player.setdefault('bait',{})['moon']=int(player.get('bait',{}).get('moon',0))+1
                         rec['reward_paid']=True
                         rec['complete']=True
-                        await bd_save_data()
+                        if not await bd_save_data():
+                            player.clear(); player.update(before_player)
+                            rec.clear(); rec.update(before_rec)
+                            if had_balance:
+                                economy_balances[balance_key]=old_balance
+                            else:
+                                economy_balances.pop(balance_key,None)
+                            return await interaction.followup.send(
+                                'Your story reward could not be saved. No Catnip or bait was consumed or granted; please retry.',
+                                ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
                 try:
                     await economy_log(g,title='🏆 Cinnamon Adventures story completed',fields=[
-                        ('Member ID',u),('Reward Catnip',_WLS_REWARD),('Story','The Treasure Worth Billions')])
+                        ('Member ID',u),('Reward Catnip',_WLS_REWARD),
+                        ('Bonus Bait','1 Moonblossom Bait'),('Story','The Treasure Worth Billions')])
                 except Exception:
                     log.exception('Cinnamon story reward saved; achievement log failed')
             else:
@@ -597,7 +615,7 @@ class _WLSChoiceView(discord.ui.View):
             }[ending_key]
             ending_text=(ending_epilogue[0]+'\n\n'+notes+'\n\n'+ending_epilogue[1]+'\n\n'
                 '**The treasure:** Mr. Squeaks, Cinnamon’s favourite chew toy from Aryan.\n'
-                '**Your reward:** **100,000 Catnip** (once per player).\n'
+                '**Your reward:** **100,000 Catnip + 1 Moonblossom Bait** (once per player).\n'
                 '**Cinnamon’s happiness:** INFINITE.\n**Your financial expectations:** DESTROYED.\n'
                 +access+'\n\n🎣 Fishing is available through /fish; merchant unlocks are no longer required.')
             await interaction.followup.send(content=ending_text[:2000],ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
@@ -636,7 +654,7 @@ class _WLSContinue(discord.ui.View):
             return await interaction.response.send_message('🐾 That Continue button is from an older scene. Use `/cinnamon stories` to resume the latest one.',ephemeral=True)
         if rec['complete']:
             return await interaction.response.edit_message(embed=_wls_embed(interaction,'🏆 Adventure Complete',
-                'Cinnamon recovered her most precious chew toy. Your reward was 100,000 Catnip. She still insists it is worth ONE BILLION.'),view=None)
+                'Cinnamon recovered her most precious chew toy. Your one-time reward was 100,000 Catnip and 1 Moonblossom Bait. She still insists it is worth ONE BILLION.'),view=None)
         idx=min(len(_WLS_SCENES)-1,max(0,int(rec['index'])))
         await interaction.response.defer(ephemeral=True)
         try:
@@ -725,7 +743,7 @@ async def cinnamon_adventure_story(interaction:discord.Interaction):
     rec=_wls_player(interaction.guild.id,interaction.user.id)
     if rec['complete']:
         await interaction.response.send_message(embed=_wls_embed(interaction,'🏆 Adventure Already Complete',
-            'Cinnamon found her chew toy from Aryan. Your one-time **100,000 Catnip** reward is claimed.\n'
+            'Cinnamon found her chew toy from Aryan. Your one-time **100,000 Catnip + 1 Moonblossom Bait** reward is claimed.\n'
             'You have permanent access to the Fishing Bait Merchant!'),ephemeral=True)
         return
     idx=min(len(_WLS_SCENES)-1,max(0,int(rec['index'])))
@@ -785,5 +803,5 @@ async def adventure_story_help(interaction:discord.Interaction):
         '**Replay:** `/adventure story-restart confirm:True` resets only the story route, not the one-time payout or fishing gear.\n'
         '**Track:** `/adventure story-journal`. Branches, relationships and negotiated deals influence later scenes. Bad puzzle guesses do not lose progress.\n'
         '**Fishing:** All fishing actions, gear selection and purchases are now handled inside `/fish`. Merchant channels and story-based fishing unlocks are no longer used.\n'
-        '**Grand prize:** Complete the whole story for **100,000 Catnip once**.\n'
+        '**Grand prize:** Complete the whole story for **100,000 Catnip + 1 Moonblossom Bait once**.\n'
         '**Cinnamon’s legal statement:** “ALL TREASURE VALUATIONS ARE PERSONAL OPINIONS AND NONE OF YOUR BUSINESS.”'),ephemeral=True)
