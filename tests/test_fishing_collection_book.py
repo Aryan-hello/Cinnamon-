@@ -1,125 +1,154 @@
-"""Regression tests for the Fishing Collection Book."""
-from pathlib import Path
+"""Regression tests for the unified Fishing Grounds system."""
 import ast
+import copy
 import random
 import time
+from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-FISHING = ROOT / "cinnamon_modules" / "cinnamon_adventure_fishing.py"
-FISHING_GAME = ROOT / "cinnamon_modules" / "cinnamon_fishing_game.py"
+FISHING = ROOT / "cinnamon_modules" / "fishing_system.py"
 
 
-def collection_namespace():
-    source = FISHING.read_text(encoding="utf-8")
-    tree = ast.parse(source)
+def load_fishing_core():
+    tree = ast.parse(FISHING.read_text(encoding="utf-8"))
+    wanted_functions = {
+        "_fish_slug", "_fish_legacy_key_map", "_fish_migrate_player",
+        "_fish_eligible", "_fish_roll_target", "_fish_roll_reward_category",
+        "_fish_apply_action", "_fish_record_catch",
+    }
     wanted_assignments = {
-        "_WLF_AREAS", "_WLF_RARITIES", "_WLF_FISH_NAMES", "_WLF_VALUES",
-        "_WLF_WEIGHT_RANGES_KG", "_WLF_COLLECTION_MILESTONES", "_WLF_FISH",
+        "_FISH_RARITIES", "_FISH_RARITY_WEIGHTS", "_FISH_WEIGHT_RANGES",
+        "_FISH_SELL_VALUES", "_FISH_NAMES_BY_RARITY", "_FISH_CATALOG",
+        "_FISH_BAITS", "_FISH_BAIT_BY_NAME", "_FISH_RODS",
+        "_FISH_REWARD_WEIGHTS", "_FISH_CHEST_TIERS",
+        "_FISH_CHEST_COLLECTIBLES", "_FISH_LEGACY_AREAS",
+        "_FISH_LEGACY_AREA_LABELS", "_FISH_LEGACY_KEYS",
     }
     nodes = []
     for node in tree.body:
-        if isinstance(node, ast.Assign):
-            names = {target.id for target in node.targets if isinstance(target, ast.Name)}
-            if names & wanted_assignments:
-                nodes.append(node)
-        elif isinstance(node, ast.For) and any(
-            isinstance(child, ast.Assign) and any(
-                isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name) and target.value.id == "_WLF_FISH"
-                for target in child.targets
-            )
-            for child in ast.walk(node)
+        if isinstance(node, ast.FunctionDef) and node.name in wanted_functions:
+            nodes.append(node)
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id in wanted_assignments
+            for target in node.targets
         ):
             nodes.append(node)
-        elif isinstance(node, ast.FunctionDef) and node.name in {
-            "_wlf_roll_weight", "_wlf_collection_data", "_wlf_record_catch"
-        }:
+        elif isinstance(node, ast.For):
             nodes.append(node)
-
-    players = {}
-
-    def player_for(guild_id, user_id):
-        return players.setdefault((guild_id, user_id), {
-            "seen": [], "fish": {}, "collection_book": {}
-        })
-
-    namespace = {
-        "_wlf_random": random,
-        "_wlf_time": time,
-        "_wlf_player": player_for,
-    }
-    module = ast.Module(body=nodes, type_ignores=[])
-    exec(compile(module, str(FISHING), "exec"), namespace)
-    namespace["_test_players"] = players
+    namespace = {"_fish_random": random, "_fish_time": time, "_fish_copy": copy}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(FISHING), "exec"), namespace)
     return namespace
 
 
-class FishingCollectionBookTests(unittest.TestCase):
-    def test_book_records_first_discovery_weight_and_lifetime_catches(self):
-        ns = collection_namespace()
-        record = ns["_wlf_record_catch"](1, 2, "whispering_woods:0", 1,
-                                         bait="Normal Bait", rod="Woodland Rod")
-        player = ns["_test_players"][(1, 2)]
-        book = player["collection_book"]
-        species = book["species"]["whispering_woods:0"]
+class FishingSystemTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ns = load_fishing_core()
 
-        self.assertTrue(record["is_new"])
-        self.assertEqual(record["unique_count"], 1)
-        self.assertEqual(book["total_catches"], 1)
-        self.assertGreaterEqual(species["biggest_kg"], 0.20)
-        self.assertLessEqual(species["biggest_kg"], 2.50)
-        self.assertIsNotNone(species["first_discovered_at"])
-        self.assertEqual(book["biggest_catch"]["bait"], "Normal Bait")
+    def test_catalog_has_exactly_36_fish_and_six_per_rarity(self):
+        catalog = self.ns["_FISH_CATALOG"]
+        self.assertEqual(len(catalog), 36)
+        for rarity in self.ns["_FISH_RARITIES"]:
+            self.assertEqual(sum(f["rarity"] == rarity for f in catalog.values()), 6)
 
-        repeated = ns["_wlf_record_catch"](1, 2, "whispering_woods:0", 2)
-        self.assertFalse(repeated["is_new"])
-        self.assertEqual(book["total_catches"], 3)
-        self.assertEqual(species["catches"], 3)
+    def test_approved_sale_prices_and_weight_ranges(self):
+        ns = self.ns
+        for rarity, price in {
+            "Common": 100, "Uncommon": 250, "Rare": 600,
+            "Epic": 1500, "Legendary": 5000, "Mythical": 15000,
+        }.items():
+            self.assertEqual(ns["_FISH_SELL_VALUES"][rarity], price)
+            low, high = ns["_FISH_WEIGHT_RANGES"][rarity]
+            self.assertLess(low, high)
 
-    def test_regional_completion_unlocks_badge_and_title(self):
-        ns = collection_namespace()
-        player = ns["_wlf_player"](5, 6)
-        result = None
-        for rarity_index in range(6):
-            result = ns["_wlf_record_catch"](5, 6, f"whispering_woods:{rarity_index}")
-        book = player["collection_book"]
+    def test_six_bait_mappings_cover_all_fish_and_respect_exclusivity(self):
+        baits = self.ns["_FISH_BAITS"]
+        self.assertEqual(len(baits), 6)
+        owners = {}
+        for bait_id, bait in baits.items():
+            self.assertGreaterEqual(len(bait["fish"]), 5)
+            for name in bait["fish"]:
+                owners.setdefault(name, []).append(bait_id)
+        self.assertEqual(set(owners), {fish["name"] for fish in self.ns["_FISH_CATALOG"].values()})
+        self.assertTrue(all(len(ids) <= 2 for ids in owners.values()))
+        for bait_id, bait in baits.items():
+            exclusive = sum(owners[name] == [bait_id] for name in bait["fish"])
+            self.assertGreaterEqual(exclusive, 3, bait_id)
 
-        self.assertIn("Whispering Woods Keeper", book["badges"])
-        self.assertIn("Whispering Woods Angler", player["collection_titles"])
-        self.assertIn("Local Legend", player["collection_titles"])
-        self.assertTrue(result["regional_unlocks"])
+    def test_fish_selection_never_ignores_bait_eligibility(self):
+        ns = self.ns
+        rng = random.Random(41)
+        original = ns["_fish_random"]
+        ns["_fish_random"] = rng
+        try:
+            for bait_id, bait in ns["_FISH_BAITS"].items():
+                for _ in range(40):
+                    fish_key = ns["_fish_roll_target"](bait_id)
+                    self.assertIn(ns["_FISH_CATALOG"][fish_key]["name"], bait["fish"])
+        finally:
+            ns["_fish_random"] = original
 
-    def test_legacy_discoveries_keep_unknown_discovery_dates(self):
-        ns = collection_namespace()
-        player = ns["_wlf_player"](7, 8)
-        player["seen"] = ["quiet_shore:0"]
-        player["fish"] = {"quiet_shore:0": 2}
+    def test_reward_categories_are_separate_and_configurable(self):
+        weights = self.ns["_FISH_REWARD_WEIGHTS"]
+        self.assertEqual(set(weights), {"fish", "sea_grass", "treasure_chest"})
+        self.assertAlmostEqual(sum(weights.values()), 100.0)
+        self.assertLess(weights["treasure_chest"], weights["sea_grass"])
+        self.assertEqual(self.ns["_FISH_RARITY_WEIGHTS"][-1], 0.5)
 
-        book = ns["_wlf_collection_data"](player)
-        legacy = book["species"]["quiet_shore:0"]
+    def test_reaction_actions_change_stamina_and_tension(self):
+        ns = self.ns
+        session = {"behaviour": "getting tired", "stamina": 100,
+                   "max_stamina": 100, "tension": 45, "turn": 0}
+        correct = ns["_fish_apply_action"](session, "reel")
+        self.assertTrue(correct)
+        self.assertEqual(session["stamina"], 80)
+        self.assertEqual(session["tension"], 55)
+        wrong = {"behaviour": "getting tired", "stamina": 80,
+                 "max_stamina": 100, "tension": 45, "turn": 0}
+        self.assertFalse(ns["_fish_apply_action"](wrong, "ease"))
+        self.assertEqual(wrong["tension"], 65)
 
-        self.assertIsNone(legacy["first_discovered_at"])
-        self.assertFalse(legacy["first_discovery_known"])
-        self.assertEqual(legacy["catches"], 2)
+    def test_legacy_region_keys_migrate_without_losing_inventory(self):
+        player = {
+            "fish": {"whispering_woods:0": 3, "quiet_shore:4": 2},
+            "seen": ["whispering_woods:0", "quiet_shore:4"],
+            "rod": "silver", "rods": ["twig", "silver", "starlit"],
+            "bait": {"normal": 7, "glow": 2},
+            "treasure_chests": {"common": 2},
+            "treasure_items": {"Old Coin": 1},
+            "collection_book": {
+                "species": {"whispering_woods:0": {"catches": 4, "biggest_kg": 1.2}},
+                "regional_milestones": ["region_whispering_woods"],
+                "badges": ["First Cast"],
+            },
+        }
+        self.ns["_fish_migrate_player"](player)
+        self.assertEqual(player["fish"]["moss_minnow"], 3)
+        self.assertEqual(player["fish"]["crown_tuna"], 2)
+        self.assertEqual(player["rod"], "silverstream")
+        self.assertIn("woodland", player["rods"])
+        self.assertEqual(player["bait"]["normal"], 7)
+        self.assertEqual(player["treasure_chests"]["common"], 2)
+        self.assertEqual(player["treasure_items"]["Old Coin"], 1)
+        self.assertIn("moss_minnow", player["collection_book"]["species"])
+        self.assertNotIn("regional_milestones", player["collection_book"])
+        self.assertEqual(player["location"], "the_fishing_grounds")
 
-    def test_live_fishing_game_records_collection_data_on_successful_catch(self):
-        game = FISHING_GAME.read_text(encoding="utf-8")
-        self.assertIn("_wlf_record_catch(", game)
-        self.assertIn("book_result['biggest_weight']", game)
-        self.assertIn("book_result['milestone_unlocks']", game)
-
-    def test_book_is_single_entry_point_with_journal_and_title_menus(self):
-        source = FISHING.read_text(encoding="utf-8")
-        self.assertIn("class _WLFCollectionBookView", source)
-        self.assertIn("name='book', description='Open your Fishing Collection Book and its menus'", source)
-        self.assertNotIn("@_wlf_group.command(name='journal'", source)
-        self.assertNotIn("@_wlf_group.command(name='set-title'", source)
-        self.assertIn('value="journal"', source)
-        self.assertIn('value="titles"', source)
-        self.assertIn('placeholder="Choose a fishing region"', source)
-        self.assertIn('placeholder="Choose a title to equip or remove"', source)
-        self.assertIn("Regional completion", source)
-        self.assertIn("First discovery:", source)
+    def test_catch_records_weight_and_collection_progress(self):
+        ns = self.ns
+        original = ns["_fish_random"]
+        ns["_fish_random"] = random.Random(3)
+        try:
+            player = {"fish": {}, "seen": [], "collection_book": {}, "fishing_stats": {}}
+            result = ns["_fish_record_catch"](player, "moss_minnow", bait="normal", rod="woodland")
+            self.assertTrue(result["new"])
+            self.assertGreaterEqual(result["weight"], 0.20)
+            self.assertLessEqual(result["weight"], 2.50)
+            self.assertEqual(player["fish"]["moss_minnow"], 1)
+            self.assertEqual(player["collection_book"]["species"]["moss_minnow"]["catches"], 1)
+        finally:
+            ns["_fish_random"] = original
 
 
 if __name__ == "__main__":
