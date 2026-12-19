@@ -606,32 +606,46 @@ class _FishView(discord.ui.View):
         await interaction.response.edit_message(embed=self.render(), view=self)
 
     async def confirm_rod(self, interaction):
+        await interaction.response.defer()
         player = self.player()
         key = self.selected or player.get("rod", "woodland")
         cfg = _FISH_RODS[key]
-        if key in player.get("rods", []):
-            player["rod"] = key
-        elif cfg["kind"] == "shop" and cfg["price"] is not None:
-            lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
-            async with lock:
-                balance = economy_balance(self.guild_id, self.user_id)
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+        async with lock:
+            before = _fish_copy.deepcopy(player)
+            balance_key = (self.guild_id, self.user_id)
+            had_balance = balance_key in economy_balances
+            old_balance = economy_balances.get(balance_key)
+            purchased = False
+            if key in player.get("rods", []):
+                player["rod"] = key
+            elif cfg["kind"] == "shop" and cfg["price"] is not None:
+                balance = economy_balance(*balance_key)
                 if balance < cfg["price"]:
-                    return await interaction.response.send_message("Not enough Catnip for that rod.", ephemeral=True)
-                before = _fish_copy.deepcopy(player)
-                old_balance = economy_balances.get((self.guild_id, self.user_id), balance)
-                economy_balances[(self.guild_id, self.user_id)] = balance - cfg["price"]
+                    return await interaction.followup.send("Not enough Catnip for that rod.", ephemeral=True)
+                economy_balances[balance_key] = balance - cfg["price"]
                 player.setdefault("rods", []).append(key)
                 player["rod"] = key
-                if not await bd_save_data():
-                    player.clear(); player.update(before)
-                    economy_balances[(self.guild_id, self.user_id)] = old_balance
-                    return await interaction.response.send_message("Purchase could not be saved; no rod was purchased.", ephemeral=True)
-        else:
-            return await interaction.response.send_message("That rod is not available yet. Its crafting recipe or treasure unlock is still pending.", ephemeral=True)
-        if not await bd_save_data():
-            return await interaction.response.send_message("I couldn't save your rod selection. Please try again.", ephemeral=True)
+                purchased = True
+            else:
+                return await interaction.followup.send("That rod is not available yet. Its crafting recipe or treasure unlock is still pending.", ephemeral=True)
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                if had_balance:
+                    economy_balances[balance_key] = old_balance
+                else:
+                    economy_balances.pop(balance_key, None)
+                return await interaction.followup.send("Rod change could not be saved; your gear and Catnip were restored.", ephemeral=True)
+        if purchased:
+            try:
+                await economy_log(self.guild_id, title="🎣 Fishing rod purchased", fields=[
+                    ("Member ID", self.user_id), ("Rod", cfg["name"]),
+                    ("Cost", cfg["price"]), ("Balance after", economy_balance(*balance_key)),
+                ])
+            except Exception:
+                log.exception("Fishing rod purchase saved but its economy log failed")
         self.page = "home"; self.selected = None; self.configure()
-        await interaction.response.edit_message(embed=self.render(), view=self)
+        await interaction.edit_original_response(embed=self.render(), view=self)
 
     async def choose_bait(self, interaction):
         self.selected = interaction.data["values"][0]
@@ -639,32 +653,60 @@ class _FishView(discord.ui.View):
         await interaction.response.edit_message(embed=self.render(), view=self)
 
     async def confirm_bait(self, interaction):
+        await interaction.response.defer()
         player = self.player()
         key = self.selected or player.get("selected_bait", "normal")
         cfg = _FISH_BAITS[key]
         if not cfg["enabled"]:
-            return await interaction.response.send_message("This bait's price and acquisition source have not been approved yet.", ephemeral=True)
-        if int(player.get("bait", {}).get(key, 0)) > 0:
-            player["selected_bait"] = key
-            if not await bd_save_data():
-                return await interaction.response.send_message("I couldn't save your bait selection.", ephemeral=True)
-        else:
-            quantity = 10
-            cost = int(cfg["price"]) * quantity
-            balance = economy_balance(self.guild_id, self.user_id)
+            return await interaction.followup.send("This bait's price and acquisition source have not been approved yet.", ephemeral=True)
+        if int(player.get("bait", {}).get(key, 0)) < 1:
+            return await interaction.followup.send("You don't own this bait yet. Use Buy 10 to purchase some.", ephemeral=True)
+        before = _fish_copy.deepcopy(player)
+        player["selected_bait"] = key
+        if not await bd_save_data():
+            player.clear(); player.update(before)
+            return await interaction.followup.send("I couldn't save your bait selection; your previous selection was restored.", ephemeral=True)
+        self.page = "home"; self.selected = None; self.configure()
+        await interaction.edit_original_response(embed=self.render(), view=self)
+
+    async def buy_bait(self, interaction):
+        await interaction.response.defer()
+        player = self.player()
+        key = self.selected or player.get("selected_bait", "normal")
+        cfg = _FISH_BAITS[key]
+        if not cfg["enabled"] or cfg["price"] is None:
+            return await interaction.followup.send("This bait's price and acquisition source have not been approved yet.", ephemeral=True)
+        quantity = 10
+        cost = int(cfg["price"]) * quantity
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+        async with lock:
+            balance_key = (self.guild_id, self.user_id)
+            balance = economy_balance(*balance_key)
             if balance < cost:
-                return await interaction.response.send_message(f"You need {cost:,} Catnip to buy 10 {cfg['name']}.", ephemeral=True)
+                return await interaction.followup.send(f"You need {cost:,} Catnip to buy 10 {cfg['name']}.", ephemeral=True)
             before = _fish_copy.deepcopy(player)
-            old_balance = economy_balances.get((self.guild_id, self.user_id), balance)
-            economy_balances[(self.guild_id, self.user_id)] = balance - cost
+            had_balance = balance_key in economy_balances
+            old_balance = economy_balances.get(balance_key)
+            economy_balances[balance_key] = balance - cost
             player.setdefault("bait", {})[key] = int(player.get("bait", {}).get(key, 0)) + quantity
             player["selected_bait"] = key
             if not await bd_save_data():
                 player.clear(); player.update(before)
-                economy_balances[(self.guild_id, self.user_id)] = old_balance
-                return await interaction.response.send_message("Bait purchase could not be saved; your Catnip and inventory were restored.", ephemeral=True)
+                if had_balance:
+                    economy_balances[balance_key] = old_balance
+                else:
+                    economy_balances.pop(balance_key, None)
+                return await interaction.followup.send("Bait purchase could not be saved; your Catnip and inventory were restored.", ephemeral=True)
+        try:
+            await economy_log(self.guild_id, title="🪱 Fishing bait purchased", fields=[
+                ("Member ID", self.user_id), ("Bait", cfg["name"]),
+                ("Quantity", quantity), ("Cost", cost),
+                ("Balance after", economy_balance(*balance_key)),
+            ])
+        except Exception:
+            log.exception("Fishing bait purchase saved but its economy log failed")
         self.page = "home"; self.selected = None; self.configure()
-        await interaction.response.edit_message(embed=self.render(), view=self)
+        await interaction.edit_original_response(embed=self.render(), view=self)
 
     async def previous_page(self, interaction):
         self.page_index = max(0, self.page_index - 1)
