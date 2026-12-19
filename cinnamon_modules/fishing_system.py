@@ -97,7 +97,8 @@ _FISH_HOOK_SECONDS = 5
 _FISH_TURN_SECONDS = 8
 _FISH_BITE_MIN_SECONDS = 6
 _FISH_BITE_MAX_SECONDS = 13
-_FISH_LOCKS = {}
+# Share economy transaction locks across fishing and shop inventory operations.
+_FISH_LOCKS = _CINNAMON_SHOP_LOCKS
 _WLF_PURCHASE_LOCKS = {}  # Compatibility lock used by the Adventure story.
 _FISH_LEGACY_AREAS = (
     "whispering_woods", "quiet_shore", "stoneback_highlands",
@@ -181,6 +182,20 @@ def _fish_migrate_player(player):
             if old_big is not None and (current.get("biggest_kg") is None or float(old_big) > float(current["biggest_kg"])):
                 current["biggest_kg"] = old_big
     book["species"] = migrated_species
+    # Seed legacy discoveries without inventing dates or catches beyond saved inventory.
+    for key in player["seen"]:
+        owned_count = max(0, int(migrated_fish.get(key, 0)))
+        species.setdefault(key, {
+            "first_discovered_at": None,
+            "first_discovery_known": False,
+            "catches": owned_count,
+            "biggest_kg": None,
+            "biggest_at": None,
+        })
+    book.setdefault("total_catches", sum(
+        max(0, int(record.get("catches", 0)))
+        for record in migrated_species.values() if isinstance(record, dict)
+    ))
     for record_name in ("biggest_catch", "rarest_catch"):
         record = book.get(record_name)
         if isinstance(record, dict) and record.get("fish_key"):
@@ -511,14 +526,25 @@ class _FishView(discord.ui.View):
                     owned = [(key, int(count)) for key, count in self.player().get("fish", {}).items()
                              if key in _FISH_CATALOG and int(count) > 0]
                     if owned:
+                        start = self.page_index * 25
+                        page_owned = owned[start:start + 25]
                         select = discord.ui.Select(placeholder="Choose a fish to sell",
                             options=[discord.SelectOption(label=f"{_FISH_CATALOG[key]['name']} ×{count}", value=key)
-                                     for key, count in owned[:25]], row=1)
+                                     for key, count in page_owned], row=1)
                         select.callback = self.choose_sale
                         self.add_item(select)
                         button = discord.ui.Button(label="Sell 1 selected fish", style=discord.ButtonStyle.success, row=2)
                         button.callback = self.sell_selected
                         self.add_item(button)
+                        if len(owned) > 25:
+                            previous = discord.ui.Button(label="Previous", style=discord.ButtonStyle.secondary,
+                                disabled=self.page_index == 0, row=3)
+                            previous.callback = self.previous_page
+                            self.add_item(previous)
+                            next_button = discord.ui.Button(label="Next", style=discord.ButtonStyle.primary,
+                                disabled=start + 25 >= len(owned), row=3)
+                            next_button.callback = self.next_page
+                            self.add_item(next_button)
                 if self.page == "crafting":
                     self.add_item(discord.ui.Button(label="Crafting recipes pending approval", style=discord.ButtonStyle.secondary, disabled=True))
         elif self.phase == "bite":
@@ -752,7 +778,12 @@ class _FishView(discord.ui.View):
         await interaction.response.edit_message(embed=self.render(), view=self)
 
     async def next_page(self, interaction):
-        self.page_index = min(5, self.page_index + 1)
+        if self.page == "inventory":
+            owned_count = sum(1 for key, count in self.player().get("fish", {}).items()
+                              if key in _FISH_CATALOG and int(count) > 0)
+            self.page_index = min(max(0, (owned_count - 1) // 25), self.page_index + 1)
+        else:
+            self.page_index = min(5, self.page_index + 1)
         self.configure()
         await interaction.response.edit_message(embed=self.render(), view=self)
 
@@ -795,6 +826,14 @@ class _FishView(discord.ui.View):
                 else:
                     economy_balances.pop(balance_key, None)
                 return await interaction.followup.send("Sale could not be saved; your fish and Catnip were restored.", ephemeral=True)
+        try:
+            await economy_log(self.guild_id, title="🐟 Fish sold", fields=[
+                ("Member ID", self.user_id), ("Fish", _FISH_CATALOG[key]["name"]),
+                ("Quantity sold", sold), ("Catnip paid", payout),
+                ("Balance after", economy_balance(*balance_key)),
+            ])
+        except Exception:
+            log.exception("Fish sale saved but its economy log failed")
         self.page = "inventory"; self.selected_fish = None; self.configure()
         await interaction.edit_original_response(embed=_fish_embed("🐟 Fish Sold", f"Sold {sold} × {_FISH_CATALOG[key]['name']} for **{payout:,} Catnip**. {returned} fish returned by your pet."), view=self)
 
