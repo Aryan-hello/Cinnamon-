@@ -474,7 +474,7 @@ class _FishView(discord.ui.View):
                              if key in _FISH_CATALOG and int(count) > 0]
                     if owned:
                         select = discord.ui.Select(placeholder="Choose a fish to sell",
-                            options=[discord.SelectOption(label=f"{_FISH_CATALOG[key][\"name\"]} ×{count}", value=key)
+                            options=[discord.SelectOption(label=f"{_FISH_CATALOG[key]['name']} ×{count}", value=key)
                                      for key, count in owned[:25]], row=1)
                         select.callback = self.choose_sale
                         self.add_item(select)
@@ -709,7 +709,7 @@ class _FishView(discord.ui.View):
                     economy_balances.pop(balance_key, None)
                 return await interaction.response.send_message("Sale could not be saved; your fish and Catnip were restored.", ephemeral=True)
         self.page = "inventory"; self.selected_fish = None; self.configure()
-        await interaction.response.edit_message(embed=_fish_embed("🐟 Fish Sold", f"Sold {sold} × {_FISH_CATALOG[key][\"name\"]} for **{payout:,} Catnip**. {returned} fish returned by your pet."), view=self)
+        await interaction.response.edit_message(embed=_fish_embed("🐟 Fish Sold", f"Sold {sold} × {_FISH_CATALOG[key]['name']} for **{payout:,} Catnip**. {returned} fish returned by your pet."), view=self)
 
     async def choose_chest(self, interaction):
         self.selected = interaction.data["values"][0]
