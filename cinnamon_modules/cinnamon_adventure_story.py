@@ -1,6 +1,6 @@
 """Cinnamon Adventures: The Treasure Worth Billions — interactive story.
 
-Loaded *after* cinnamon_adventure_fishing.py by main.py. The shared
+Loaded after fishing_system.py by main.py. The shared
 advanced_features_data/Upstash snapshot stores story progress separately from
 existing fishing inventories and older Adventure saves. Story UI is ephemeral,
 with a fresh session available through /cinnamon stories after view expiration.
@@ -599,7 +599,7 @@ class _WLSChoiceView(discord.ui.View):
                 '**The treasure:** Mr. Squeaks, Cinnamon’s favourite chew toy from Aryan.\n'
                 '**Your reward:** **100,000 Catnip** (once per player).\n'
                 '**Cinnamon’s happiness:** INFINITE.\n**Your financial expectations:** DESTROYED.\n'
-                +access+'\n\n🎣 The Fishing Bait Merchant is permanently available. Finish School Incident for permanent Rod Merchant access.')
+                +access+'\n\n🎣 Fishing is available through /fish; merchant unlocks are no longer required.')
             await interaction.followup.send(content=ending_text[:2000],ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
             return
         await bd_save_data()
@@ -773,7 +773,7 @@ async def adventure_story_journal(interaction:discord.Interaction):
          f'**Current route:** {rec.get("branch") or "Main expedition"}\n'
          f'**Recent decisions:**\n'+ ('\n'.join(rows) if rows else 'No decisions yet')+'\n\n'
          '**Next:** `/cinnamon stories` to continue.\n'
-         '🎣 Fish, rod, bait and merchant shops stay part of the adventure.')
+         '🎣 Fishing progress is managed through the unified /fish interface.')
     await interaction.response.send_message(embed=_wls_embed(interaction,'📖 Your Adventure Journal',msg),ephemeral=True)
 
 
@@ -784,8 +784,6 @@ async def adventure_story_help(interaction:discord.Interaction):
         '**Play:** `/cinnamon stories` to begin or resume; select dialogue and puzzle choices with buttons.\n'
         '**Replay:** `/adventure story-restart confirm:True` resets only the story route, not the one-time payout or fishing gear.\n'
         '**Track:** `/adventure story-journal`. Branches, relationships and negotiated deals influence later scenes. Bad puzzle guesses do not lose progress.\n'
-        '**Merchants:** Staff can open each merchant publicly for **2 hours** using `/fishing merchant-access`. Completing The Treasure Worth Billions permanently unlocks the Bait Merchant; School Incident will unlock the Rod Merchant.\n'
-        '**Finder bonus:** 10% of other players’ purchases made inside the open shop channel. The bonus is extra Catnip, not a surcharge.\n'
-        '**Forever access:** Finish The Treasure Worth Billions for permanent Bait Merchant access. School Incident will grant permanent Rod Merchant access.\n'
+        '**Fishing:** All fishing actions, gear selection and purchases are now handled inside `/fish`. Merchant channels and story-based fishing unlocks are no longer used.\n'
         '**Grand prize:** Complete the whole story for **100,000 Catnip once**.\n'
         '**Cinnamon’s legal statement:** “ALL TREASURE VALUATIONS ARE PERSONAL OPINIONS AND NONE OF YOUR BUSINESS.”'),ephemeral=True)
