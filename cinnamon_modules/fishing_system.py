@@ -182,6 +182,7 @@ def _fish_migrate_player(player):
             if old_big is not None and (current.get("biggest_kg") is None or float(old_big) > float(current["biggest_kg"])):
                 current["biggest_kg"] = old_big
     book["species"] = migrated_species
+    species = migrated_species
     # Seed legacy discoveries without inventing dates or catches beyond saved inventory.
     for key in player["seen"]:
         owned_count = max(0, int(migrated_fish.get(key, 0)))
