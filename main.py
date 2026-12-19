@@ -478,12 +478,12 @@ _CINNAMON_MODULES = (
     "community_social.py",  # Quotes, reputation, teams and community challenges.
     "cinnamon_adventure_art.py",
     "story_delivery.py",  # Shared story helpers must load before story commands.
-    "collectible_pets_crime.py",  # Shared pet hooks used by fishing rewards.
     "fishing_system.py",  # Unified /fish command and interactive Fishing Grounds.
     "cinnamon_adventure_story.py",
     "cinnamon_extra_stories.py",  # Five new branching player adventures.
     "cinnamon_moods.py",
     "companion.py",  # Member-owned Cinnamon companion.
+    "collectible_pets_crime.py",  # Collectible animal pets and fictional Catnip mini-game.
     "economy_lottery.py",  # Free-entry community raffles and cosmetic pet accessories.
     "cinnamon_personality.py",
     "cinnamon_actions.py",
