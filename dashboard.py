@@ -1235,55 +1235,46 @@ def _adventure(guild, state):
     gid = guild.id
     fish = state.get("cinnamon_wildlands_fishing", {}).get(str(gid), {}) or {}
     story = state.get("cinnamon_wildlands_story", {}).get(str(gid), {}) or {}
-    windows = fish.get("merchant_windows", {}) or {}
-    now = time.time()
-    cards = []
-    for kind,label,name in (("rod","Fishing Rod Merchant","fishing-rod-merchant"),
-                            ("bait","Fishing Bait Merchant","fishing-bait-merchant")):
-        rec = windows.get(kind, {}) or {}
-        ch = guild.get_channel(int(rec.get("channel_id", 0) or 0))
-        if ch is None:
-            ch = next((c for c in guild.text_channels if c.name == name), None)
-        ends = float(rec.get("ends_at", 0) or 0)
-        is_public = bool(rec.get("manual_public", False) or ends > now)
-        status = "Public" if is_public else "Private"
-        ends_text = ("Until staff closes" if rec.get("manual_public") else
-                     dt.datetime.fromtimestamp(ends,dt.timezone.utc).strftime("%H:%M UTC") if ends > now else "—")
-        finder = rec.get("finder_id")
-        finder_name = guild.get_member(int(finder)).display_name if str(finder).isdigit() and guild.get_member(int(finder)) else "No discoverer"
-        opts = "".join("<option value='" + k + "'>" + text + "</option>" for k,text in [
-            ("private","Hide from visitors"),("two_hours","Open for two hours"),("public","Keep public")])
-        content = ("<input type='hidden' name='merchant_kind' value='" + kind + "'>"
-                   "<div class='field'><label>Merchant visibility</label><select name='access'>" + opts +
-                   "</select></div><label class='toggle'><input type='checkbox' name='announce'><span>"
-                   "<b>Announce to merchant role</b><small>Off by default. Opening a channel never automatically pings a role.</small></span></label>")
-        cards.append("<article class='card half'><h2>🏪 " + _esc(label) + "</h2><p class='pill " +
-                     ("good" if is_public else "warn") + "'>" + status + "</p><div class='toggle'>"
-                     "<b>Channel</b><span>" + _esc(ch.mention if ch else "Run /setup") +
-                     "</span></div><div class='toggle'><b>Closes</b><span>" + _esc(ends_text) +
-                     "</span></div><div class='toggle'><b>Finder</b><span>" + _esc(finder_name) +
-                     "</span></div>" + _form(gid,"merchant_access",content,"Apply merchant access") + "</article>")
-    story_slot_cfg = (state.get("advanced_features_data",{}).get("story_pet_slot_rewards_v1",{}) or {}).get(str(gid),0)
-    story_slot_form = "<div class='field'><label>Extra pet slots for completing the story</label><input name='pet_slots' type='number' min='0' max='100' value='"+str(max(0,int(story_slot_cfg or 0)))+"' required><small>Granted once per member at the final story scene.</small></div>"
-    catch_count = sum(sum(int(v) for v in p.get("fish", {}).values()) for p in fish.get("members", {}).values())
+    members = fish.get("members", {}) or {}
+    catch_count = 0
+    discoveries = 0
+    chest_count = 0
+    for player in members.values():
+        stats = player.get("fishing_stats", {}) or {}
+        owned_fish = player.get("fish", {}) or {}
+        catch_count += int(stats.get("catches", sum(int(v) for v in owned_fish.values())))
+        discoveries += len(set(player.get("seen", [])))
+        chest_count += sum(int(v) for v in (player.get("treasure_chests", {}) or {}).values())
+    story_slot_cfg = (state.get("advanced_features_data", {}).get("story_pet_slot_rewards_v1", {}) or {}).get(str(gid), 0)
+    story_slot_form = ("<div class='field'><label>Extra pet slots for completing the story</label>"
+                       "<input name='pet_slots' type='number' min='0' max='100' value='" +
+                       str(max(0, int(story_slot_cfg or 0))) +
+                       "' required><small>Granted once per member at the final story scene.</small></div>")
     finished = sum(bool(p.get("complete", False)) for p in story.values())
-    rod_rows = "".join("<tr><td>" + _esc(x.get("name")) + "</td><td>" + str(x.get("price",0)) +
-                       "</td><td>" + str(x.get("bonus",0)) + "</td></tr>" for x in state.get("wlf_rods", []))
-    return (f"<h1>🎣 Adventures & Fishing</h1><p class='muted'>The Billion-Catnip Mystery, fishing, equipment and "
-            f"the two private merchant channels. Shop visibility is managed separately from finder commissions.</p>"
-            f"<div class='grid'><article class='card third'><div class='statlabel'>Story explorers</div><div class='stat'>{len(story)}</div></article>"
-            f"<article class='card third'><div class='statlabel'>Story completions</div><div class='stat'>{finished}</div></article>"
-            f"<article class='card third'><div class='statlabel'>Fish caught</div><div class='stat'>{catch_count}</div></article>"
-            + "".join(cards) +
-            f"<article class='card full'><h2>🎣 Fishing gear</h2><p class='muted'>Use /fishing cast to choose your bait and reel technique."
-            f" Mood influences rarity, but technique does not change the underlying fish roll.</p>"
-            f"<div class='tablewrap'><table><thead><tr><th>Rod</th><th>Base Catnip</th><th>Luck bonus</th></tr></thead>"
-            f"<tbody>{rod_rows}</tbody></table></div></article>"
-            f"<article class='card half'><h2>📖 Story pet-slot reward</h2><p class='muted'>Configure the one-time extra pet capacity awarded at the end of the story.</p>{_form(gid,'story_pet_slots_save',story_slot_form,'Save story reward')}</article>"
-            f"<article class='card half'><h2>📖 Cinnamon story</h2><p class='muted'>26 choice-driven scenes across six regions."
-            f" Story progress is tracked per member and the 100,000 Catnip finale remains a one-time reward."
-            f" Members continue their personal story with /adventure story.</p></article></div>")
-
+    return (
+        "<h1>🗺️ Adventures & Fishing</h1>"
+        "<p class='muted'>Explore Cinnamon's interactive stories and the universal Fishing Grounds. "
+        "All fishing actions, equipment selection, inventory and treasure are managed through the single /fish command. "
+        "There are no regional fishing unlocks or public fishing merchant channels.</p>"
+        "<div class='grid'>"
+        f"<article class='card third'><div class='statlabel'>Story explorers</div><div class='stat'>{len(story)}</div></article>"
+        f"<article class='card third'><div class='statlabel'>Story completions</div><div class='stat'>{finished}</div></article>"
+        f"<article class='card third'><div class='statlabel'>Fish caught</div><div class='stat'>{catch_count}</div></article>"
+        f"<article class='card third'><div class='statlabel'>Species discoveries</div><div class='stat'>{discoveries}</div></article>"
+        f"<article class='card third'><div class='statlabel'>Treasure chests found</div><div class='stat'>{chest_count}</div></article>"
+        "<article class='card full'><h2>🎣 The Fishing Grounds</h2>"
+        "<p>Players use /fish to cast, hook and fight fish with REEL, HOLD and EASE. "
+        "The Journal tracks all 36 fish; inventory holds catches, bait, Sea Grass and treasure. "
+        "The same interface manages rods, bait purchases and chest opening.</p></article>"
+        f"<article class='card half'><h2>📖 Story pet-slot reward</h2>"
+        "<p class='muted'>Configure the one-time extra pet capacity awarded at the end of the story.</p>"
+        + _form(gid, "story_pet_slots_save", story_slot_form, "Save story reward") +
+        "</article>"
+        "<article class='card half'><h2>📖 Cinnamon story</h2>"
+        "<p class='muted'>Choice-driven scenes across the story's historical areas. "
+        "Story progress is tracked per member and the 100,000 Catnip finale remains a one-time reward. "
+        "Members continue their personal story with /adventure story.</p></article></div>"
+    )
 
 def _overview(guild, state):
     """Live overview built only from Cinnamon's current runtime data."""
@@ -2158,10 +2149,6 @@ async def _dashboard_setup(guild,state):
         social["auto_enabled"]=True
         social["setup_configured"]=True
     social.setdefault("next_at",time.time()+__import__("random").randint(3600,7200))
-    refresh=state.get("wlf_refresh_channel")
-    if refresh:
-        for kind in ("rod","bait"):
-            await refresh(guild,kind)
     state.setdefault("welcome_config",{})[gid]={"channel_id":channels["cinnamon-welcome"].id,"message":"🐾 Welcome {member} to **{server}**! Cinnamon hopes you brought snacks."}
     state.setdefault("goodbye_config",{})[gid]={"channel_id":channels["cinnamon-goodbye"].id,"message":"🐾 {member} left **{server}**. Cinnamon will miss the head pats!"}
     hg=state.get("hg_cog")
@@ -2170,7 +2157,7 @@ async def _dashboard_setup(guild,state):
         try: await hg._save()
         except Exception: pass
     await state["bd_save_data"]()
-    return "Cinnamon setup complete: mood/personality logs, public games and private fishing merchants are ready."
+    return "Cinnamon setup complete: mood/personality logs, public games and the Fishing Grounds are ready. Use /fish for fishing."
 
 
 def _moderate(guild, actor_id, form):
@@ -2822,39 +2809,6 @@ def dashboard_action():
             _audit(gid,actor,"Dashboard: Cinnamon Mind settings updated",
                    f"Hangry channel #{channel.name}; flags={flags}.")
             session["dashboard_notice"]="Cinnamon Mind controls saved."
-        elif action=="merchant_access":
-            kind=request.form.get("merchant_kind","")
-            mode=request.form.get("access","")
-            if kind not in ("rod","bait") or mode not in ("private","two_hours","public"):
-                raise ValueError("Choose a known fishing merchant and visibility option.")
-            announce="announce" in request.form
-            async def apply_merchant():
-                import discord
-                import time as _time
-                root=state["cinnamon_wildlands_fishing"].setdefault(str(gid),{})
-                window=root.setdefault("merchant_windows",{}).setdefault(kind,{})
-                old=dict(window)
-                window.update({"finder_id":None,"manual_public":mode=="public",
-                               "ends_at":_time.time()+7200 if mode=="two_hours" else 0,
-                               "closed_notice":mode=="private"})
-                try:
-                    channel=await state["wlf_refresh_channel"](guild,kind)
-                    await state["bd_save_data"]()
-                except Exception:
-                    window.clear();window.update(old)
-                    raise
-                if mode!="private":
-                    role=discord.utils.get(guild.roles,name=state["wlf_merchant_names"][kind])
-                    line="🐈 The "+state["wlf_merchant_names"][kind]+" is open in "+channel.mention+"!"
-                    if mode=="two_hours": line+=" Two-hour limited opening."
-                    if announce and role: line=role.mention+" "+line
-                    await channel.send(line,allowed_mentions=discord.AllowedMentions(
-                        everyone=False,users=False,roles=[role] if announce and role else []))
-                return channel.name
-            name=_run_bot(apply_merchant(),timeout=40)
-            _audit(gid,actor,"Dashboard: fishing merchant access",
-                   f"Merchant={kind}; action={mode}; channel=#{name}; role announcement={announce}.")
-            session["dashboard_notice"]="Merchant access updated for #"+name+"."
         elif action=="economy_transfer":
             target_raw=request.form.get("member_id","").strip()
             nonce=request.form.get("transfer_nonce","").strip()
