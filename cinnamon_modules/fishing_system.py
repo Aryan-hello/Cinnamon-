@@ -734,10 +734,11 @@ class _FishView(discord.ui.View):
         await interaction.response.edit_message(embed=self.render(), view=self)
 
     async def sell_selected(self, interaction):
+        await interaction.response.defer()
         key = self.selected_fish
         player = self.player()
         if key not in _FISH_CATALOG or int(player.get("fish", {}).get(key, 0)) < 1:
-            return await interaction.response.send_message("You no longer own that fish.", ephemeral=True)
+            return await interaction.followup.send("You no longer own that fish.", ephemeral=True)
         lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
         async with lock:
             before = _fish_copy.deepcopy(player)
@@ -766,9 +767,9 @@ class _FishView(discord.ui.View):
                     economy_balances[balance_key] = old_balance
                 else:
                     economy_balances.pop(balance_key, None)
-                return await interaction.response.send_message("Sale could not be saved; your fish and Catnip were restored.", ephemeral=True)
+                return await interaction.followup.send("Sale could not be saved; your fish and Catnip were restored.", ephemeral=True)
         self.page = "inventory"; self.selected_fish = None; self.configure()
-        await interaction.response.edit_message(embed=_fish_embed("🐟 Fish Sold", f"Sold {sold} × {_FISH_CATALOG[key]['name']} for **{payout:,} Catnip**. {returned} fish returned by your pet."), view=self)
+        await interaction.edit_original_response(embed=_fish_embed("🐟 Fish Sold", f"Sold {sold} × {_FISH_CATALOG[key]['name']} for **{payout:,} Catnip**. {returned} fish returned by your pet."), view=self)
 
     async def choose_chest(self, interaction):
         self.selected = interaction.data["values"][0]
@@ -776,18 +777,20 @@ class _FishView(discord.ui.View):
         await interaction.response.edit_message(embed=self.render(), view=self)
 
     async def open_chest(self, interaction):
+        await interaction.response.defer()
         tier = self.selected
         if tier not in _FISH_CHEST_TIERS:
-            return await interaction.response.send_message("Choose a chest first.", ephemeral=True)
+            return await interaction.followup.send("Choose a chest first.", ephemeral=True)
         player = self.player()
         chests = player.setdefault("treasure_chests", {})
         if int(chests.get(tier, 0)) < 1:
-            return await interaction.response.send_message("You don't own a chest of that tier.", ephemeral=True)
+            return await interaction.followup.send("You don't own a chest of that tier.", ephemeral=True)
         lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
         async with lock:
             before = _fish_copy.deepcopy(player)
             balance_key = (self.guild_id, self.user_id)
-            old_balance = economy_balances.get(balance_key, economy_balance(*balance_key))
+            had_balance = balance_key in economy_balances
+            old_balance = economy_balances.get(balance_key)
             cfg = _FISH_CHEST_TIERS[tier]
             outcome = _fish_random.choices(("catnip", "bait", "collectible", "rod"), weights=(62, 25, 11, 2), k=1)[0]
             message = ""
@@ -818,10 +821,13 @@ class _FishView(discord.ui.View):
                 chests.pop(tier, None)
             if not await bd_save_data():
                 player.clear(); player.update(before)
-                economy_balances[balance_key] = old_balance
-                return await interaction.response.send_message("Chest opening could not be saved; your chest and rewards were restored.", ephemeral=True)
+                if had_balance:
+                    economy_balances[balance_key] = old_balance
+                else:
+                    economy_balances.pop(balance_key, None)
+                return await interaction.followup.send("Chest opening could not be saved; your chest and rewards were restored.", ephemeral=True)
         self.page = "chests"; self.selected = None; self.configure()
-        await interaction.response.edit_message(embed=_fish_embed("🎁 Treasure Chest Opened", message), view=self)
+        await interaction.edit_original_response(embed=_fish_embed("🎁 Treasure Chest Opened", message), view=self)
 
     async def start_fishing(self, interaction):
         await interaction.response.defer()
@@ -912,6 +918,7 @@ class _FishView(discord.ui.View):
             if not await bd_save_data():
                 state["phase"] = "bite"
                 self.phase = "bite"
+                self.configure()
                 return await interaction.followup.send("I couldn't save the hook. Try again.", ephemeral=True)
         await interaction.edit_original_response(embed=self.render(), view=self)
         _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, self.session_id, 0))
@@ -964,6 +971,8 @@ class _FishView(discord.ui.View):
             state = player.get("fishing_session")
             if state:
                 player["fishing_session"] = None
+                stats = player.setdefault("fishing_stats", {})
+                stats["escapes"] = int(stats.get("escapes", 0)) + 1
                 await bd_save_data()
 
 @bot.tree.command(name="fish", description="Open Cinnamon's interactive Fishing Grounds")
