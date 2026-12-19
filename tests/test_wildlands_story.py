@@ -54,7 +54,7 @@ class StoryTests(unittest.TestCase):
         self.assertIn("fishing_schema", fishing)
         self.assertIn("regional_milestones", fishing)
         self.assertIn("player.pop(\"area\", None)", fishing)
-        self.assertNotIn("merchant_windows", fishing)
+        self.assertIn('server.pop("merchant_windows", None)', fishing)
 
 
 if __name__ == "__main__":
