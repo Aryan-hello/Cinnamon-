@@ -192,6 +192,11 @@ def _fish_migrate_player(player):
         "attempts": 0, "catches": 0, "escapes": 0, "treasure_chests": 0,
         "sea_grass": 0, "fish_sold": 0, "catnip_earned": 0, "total_weight_kg": 0.0,
     })
+    old_session = player.get("fishing_session")
+    if old_session:
+        # Discord ephemeral views cannot survive a process restart. The cast was
+        # already valid, so the consumed bait is not refunded during migration.
+        player["fishing_session"] = None
     player.setdefault("fishing_session", None)
     player["location"] = "the_fishing_grounds"
     player["rod_broken"] = False
@@ -336,14 +341,20 @@ def _fish_record_catch(player, fish_key, *, bait, rod):
     biggest = book.get("biggest_catch")
     if biggest is None or weight > float(biggest.get("weight_kg", 0)):
         book["biggest_catch"] = {"fish_key": fish_key, "weight_kg": weight, "caught_at": int(_fish_time.time()), "bait": bait, "rod": rod}
+    rarity_rank = _FISH_RARITIES.index(fish["rarity"])
+    rarest = book.get("rarest_catch")
+    old_rank = (_FISH_RARITIES.index(_FISH_CATALOG[rarest["fish_key"]]["rarity"])
+                if rarest and rarest.get("fish_key") in _FISH_CATALOG else -1)
+    if rarest is None or rarity_rank > old_rank:
+        book["rarest_catch"] = {"fish_key": fish_key, "weight_kg": weight, "caught_at": int(_fish_time.time()), "bait": bait, "rod": rod}
     stats = player.setdefault("fishing_stats", {})
-    stats["catches"] = int(stats.get("catches", 0)) + 1
     stats["total_weight_kg"] = round(float(stats.get("total_weight_kg", 0.0)) + weight, 2)
     return {"weight": weight, "new": is_new, "milestones": milestones}
 
 def _fish_finish_reward(guild_id, user_id, player, session):
     category = session["category"]
     stats = player.setdefault("fishing_stats", {})
+    stats["catches"] = int(stats.get("catches", 0)) + 1
     if category == "fish":
         fish_key = session["fish_key"]
         pet_fn = globals().get("_collectible_pet_ability")
@@ -382,6 +393,7 @@ class _FishView(discord.ui.View):
         self.page = "home"
         self.page_index = 0
         self.selected = None
+        self.selected_fish = None
         self.phase = "menu"
         self.message = None
         self.session_id = None
@@ -439,7 +451,8 @@ class _FishView(discord.ui.View):
                 self.children[-1].callback = self.confirm_bait
             elif self.page == "journal":
                 start = self.page_index * 6
-                entries = list(_FISH_CATALOG.items())[start:start + 6]
+                self.add_item(discord.ui.Button(label="Back", style=discord.ButtonStyle.secondary, row=0))
+                self.children[-1].callback = self.back_home
                 self.add_item(discord.ui.Button(label="Previous", style=discord.ButtonStyle.secondary, disabled=self.page_index == 0, row=1))
                 self.children[-1].callback = self.previous_page
                 self.add_item(discord.ui.Button(label="Next", style=discord.ButtonStyle.primary, disabled=start + 6 >= len(_FISH_CATALOG), row=1))
@@ -457,7 +470,17 @@ class _FishView(discord.ui.View):
                 self.add_item(discord.ui.Button(label="Back to Fishing Grounds", style=discord.ButtonStyle.secondary))
                 self.children[-1].callback = self.back_home
                 if self.page == "inventory":
-                    self.add_item(discord.ui.Button(label="Sell selected fish", style=discord.ButtonStyle.success, disabled=True))
+                    owned = [(key, int(count)) for key, count in self.player().get("fish", {}).items()
+                             if key in _FISH_CATALOG and int(count) > 0]
+                    if owned:
+                        select = discord.ui.Select(placeholder="Choose a fish to sell",
+                            options=[discord.SelectOption(label=f"{_FISH_CATALOG[key][\"name\"]} ×{count}", value=key)
+                                     for key, count in owned[:25]], row=1)
+                        select.callback = self.choose_sale
+                        self.add_item(select)
+                        button = discord.ui.Button(label="Sell 1 selected fish", style=discord.ButtonStyle.success, row=2)
+                        button.callback = self.sell_selected
+                        self.add_item(button)
                 if self.page == "crafting":
                     self.add_item(discord.ui.Button(label="Crafting recipes pending approval", style=discord.ButtonStyle.secondary, disabled=True))
         elif self.phase == "bite":
@@ -647,6 +670,47 @@ class _FishView(discord.ui.View):
         self.configure()
         await interaction.response.edit_message(embed=self.render(), view=self)
 
+    async def choose_sale(self, interaction):
+        self.selected_fish = interaction.data["values"][0]
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    async def sell_selected(self, interaction):
+        key = self.selected_fish
+        player = self.player()
+        if key not in _FISH_CATALOG or int(player.get("fish", {}).get(key, 0)) < 1:
+            return await interaction.response.send_message("You no longer own that fish.", ephemeral=True)
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((self.guild_id, self.user_id), _fish_asyncio.Lock())
+        async with lock:
+            before = _fish_copy.deepcopy(player)
+            balance_key = (self.guild_id, self.user_id)
+            had_balance = balance_key in economy_balances
+            old_balance = economy_balances.get(balance_key)
+            pet_fn = globals().get("_collectible_pet_ability")
+            pet = pet_fn(self.guild_id, self.user_id) if callable(pet_fn) else {}
+            returned = 1 if pet.get("ability") == "penguin" and _fish_random.random() < float(pet.get("secondary_value", 0.0)) else 0
+            sold = 1 - returned
+            payout = _FISH_CATALOG[key]["value"] * sold
+            if pet.get("ability") == "fish_sale":
+                payout = int(payout * (1.0 + float(pet.get("value", 0.0))))
+            elif pet.get("ability") == "all_rewards":
+                bonus_fn = globals().get("collectible_pet_catnip_bonus")
+                if callable(bonus_fn):
+                    payout = bonus_fn(self.guild_id, self.user_id, payout)
+            player["fish"][key] = int(player["fish"][key]) - sold
+            stats = player.setdefault("fishing_stats", {})
+            stats["fish_sold"] = int(stats.get("fish_sold", 0)) + sold
+            stats["catnip_earned"] = int(stats.get("catnip_earned", 0)) + payout
+            economy_balances[balance_key] = economy_balance(*balance_key) + payout
+            if not await bd_save_data():
+                player.clear(); player.update(before)
+                if had_balance:
+                    economy_balances[balance_key] = old_balance
+                else:
+                    economy_balances.pop(balance_key, None)
+                return await interaction.response.send_message("Sale could not be saved; your fish and Catnip were restored.", ephemeral=True)
+        self.page = "inventory"; self.selected_fish = None; self.configure()
+        await interaction.response.edit_message(embed=_fish_embed("🐟 Fish Sold", f"Sold {sold} × {_FISH_CATALOG[key][\"name\"]} for **{payout:,} Catnip**. {returned} fish returned by your pet."), view=self)
+
     async def choose_chest(self, interaction):
         self.selected = interaction.data["values"][0]
         self.configure()
@@ -706,8 +770,6 @@ class _FishView(discord.ui.View):
         if player.get("fishing_session"):
             old = player["fishing_session"]
             if _fish_time.time() - float(old.get("started_at", 0)) > 180:
-                if old.get("phase") == "waiting":
-                    player.setdefault("bait", {})[old.get("bait", "normal")] = int(player.get("bait", {}).get(old.get("bait", "normal"), 0)) + 1
                 player["fishing_session"] = None
             else:
                 return await interaction.response.send_message("You already have an active fishing encounter.", ephemeral=True)
@@ -725,6 +787,7 @@ class _FishView(discord.ui.View):
         if not await bd_save_data():
             player.clear(); player.update(before)
             return await interaction.response.send_message("Fishing attempt could not be saved. No bait was consumed.", ephemeral=True)
+        self.session_id = session["id"]
         self.phase = "waiting"
         self.configure()
         await interaction.response.edit_message(embed=_fish_embed("🌊 The Fishing Grounds", "Your line is in the water. Wait for a bite..."), view=self)
@@ -749,12 +812,14 @@ class _FishView(discord.ui.View):
                 pass
         _fish_asyncio.create_task(self.deadline("bite", _FISH_HOOK_SECONDS))
 
-    async def deadline(self, phase, seconds):
+    async def deadline(self, phase, seconds, turn=None):
         await _fish_asyncio.sleep(seconds)
         async with self.lock():
             player = self.player()
             state = player.get("fishing_session")
             if not state or state.get("phase") != phase:
+                return
+            if turn is not None and int(state.get("turn", 0)) != int(turn):
                 return
             player["fishing_session"] = None
             player.setdefault("fishing_stats", {})["escapes"] = int(player["fishing_stats"].get("escapes", 0)) + 1
@@ -783,7 +848,7 @@ class _FishView(discord.ui.View):
                 self.phase = "bite"
                 return await interaction.response.send_message("I couldn't save the hook. Try again.", ephemeral=True)
         await interaction.response.edit_message(embed=self.render(), view=self)
-        _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS))
+        _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, 0))
 
     async def fight(self, interaction, action):
         result = None
@@ -824,16 +889,13 @@ class _FishView(discord.ui.View):
             self.configure()
         await interaction.response.edit_message(embed=self.render(), view=self)
         if self.phase == "fight":
-            _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS))
+            _fish_asyncio.create_task(self.deadline("fight", _FISH_TURN_SECONDS, int(self.player()["fishing_session"].get("turn", 0))))
 
     async def on_timeout(self):
         async with self.lock():
             player = self.player()
             state = player.get("fishing_session")
             if state:
-                if state.get("phase") == "waiting":
-                    bait = state.get("bait", "normal")
-                    player.setdefault("bait", {})[bait] = int(player["bait"].get(bait, 0)) + 1
                 player["fishing_session"] = None
                 await bd_save_data()
 
