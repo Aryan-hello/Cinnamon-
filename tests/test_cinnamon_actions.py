@@ -12,7 +12,7 @@ TREE=ast.parse(ACTIONS)
 
 
 def load_rules():
-    functions={"_ca_permission_reason"}
+    functions={"_ca_permission_reason", "_ca_action_impact", "_ca_action_label"}
     body=[]
     for node in TREE.body:
         if isinstance(node,ast.FunctionDef) and node.name in functions:
@@ -110,6 +110,35 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertIn("await send_log(self.gid, title=",ACTIONS)
         self.assertIn("allowed_mentions=discord.AllowedMentions.none()",ACTIONS)
         self.assertIn("not ref.author.bot and ref.guild and ref.guild.id == message.guild.id",ACTIONS)
+
+    def test_action_previews_explain_the_consequences(self):
+        rules = load_rules()
+        impact = rules["_ca_action_impact"]
+        label = rules["_ca_action_label"]
+        self.assertIn("2,000 Catnip", impact("economy.add_catnip", amount=2000))
+        self.assertIn("1,500 Catnip", impact("economy.remove_catnip", amount=1500))
+        self.assertIn("60 seconds", impact("moderation.timeout", seconds=60))
+        self.assertIn("Yapper", impact("roles.add", role_name="Yapper"))
+        self.assertIn("Bans the member", impact("moderation.ban"))
+        self.assertIn("Add 2,000 Catnip", label("economy.add_catnip", amount=2000))
+
+    def test_high_impact_confirmation_requires_a_second_click(self):
+        self.assertIn("self.strong_confirmation = requires_strong_confirmation", ACTIONS)
+        self.assertGreaterEqual(ACTIONS.count('button.label = "Confirm again"'), 2)
+        self.assertIn("No action has been taken yet.", ACTIONS)
+        self.assertIn("No actions have been taken yet.", ACTIONS)
+        self.assertIn("original 60-second window", ACTIONS)
+        self.assertIn("async with self.lock:", ACTIONS)
+        self.assertIn("Batch confirmation expired. No actions were taken.", ACTIONS)
+
+    def test_confirmation_previews_show_risk_scope_and_expiry(self):
+        for expected in (
+            'name="Impact"', 'name="Risk level"', 'name="Approval window"',
+            'name="Affected members"', 'name="Total Catnip"',
+            'name="Extra safeguard"', "batch_risk = action_risk_level",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, ACTIONS)
 
     def test_global_integration_and_admin_dashboard(self):
         main=(ROOT/"main.py").read_text(encoding="utf8")
