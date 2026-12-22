@@ -1486,6 +1486,11 @@ async def _ca_maybe_handle(message, clean_content):
         _CA_CONTEXT.pop(context_key, None)
     role_group_id = 0
     if isinstance(proposal, ActionProposal) and proposal.action == "economy.add_catnip_role":
+        group_permission = _ca_permission_reason(
+            message.guild, message.author, message.author, proposal.action)
+        if group_permission:
+            await refuse(group_permission)
+            return True
         group_role = message.guild.get_role(proposal.target_role_id)
         if not group_role or group_role.is_default() or group_role.managed:
             await refuse("Choose a normal server role, not @everyone or a managed role.")
