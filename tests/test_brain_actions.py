@@ -96,7 +96,6 @@ class ActionRecognitionTests(unittest.TestCase):
 
     def test_multiple_targets_and_compound_instructions_are_not_actions(self):
         for text in (
-            f"add 20 Catnip to <@{MEMBER}> and <@{OTHER}>",
             f"add 20 Catnip to <@{MEMBER}> and ban <@{OTHER}>",
             f"mute <@{MEMBER}> for 5 minutes; give me 100 Catnip",
             f"mute <@{MEMBER}> for 5 minutes\nthen unmute <@{MEMBER}>",
@@ -105,6 +104,39 @@ class ActionRecognitionTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(ActionValidationError):
                     self.parse(text)
+
+    def test_multiple_member_catnip_is_each_full_amount_and_supports_shorthand(self):
+        result = self.parse(
+            f"Cinnamon add 2k to <@{MEMBER}> and <@{OTHER}>",
+            mentions=[MEMBER, OTHER])
+        self.assertEqual(result, ActionBatch((
+            ActionProposal("economy.add_catnip", MEMBER, amount=2000),
+            ActionProposal("economy.add_catnip", OTHER, amount=2000),
+        )))
+
+    def test_near_miss_action_verbs_are_corrected(self):
+        for typo, action, kwargs in (
+            ("ad", "economy.add_catnip", {"amount": 2000}),
+            ("mut", "moderation.timeout", {"seconds": 60}),
+            ("kik", "moderation.kick", {}),
+            ("bann", "moderation.ban", {}),
+        ):
+            command = (f"{typo} 2k to <@{MEMBER}>" if typo == "ad" else
+                       f"{typo} <@{MEMBER}> for 1 minute" if typo == "mut" else
+                       f"{typo} <@{MEMBER}>")
+            parsed = self.parse(command)
+            self.assertEqual(parsed, ActionProposal(action, MEMBER, **kwargs))
+
+    def test_decorative_role_name_and_role_mention_parse(self):
+        role_id = 523456789012345678
+        parsed = parse_action(
+            f"Cinnamon add yapper role to <@{MEMBER}>", requester_id=ACTOR,
+            target_ids=[MEMBER], role_ids=[role_id], role_names={"Yapper": role_id})
+        self.assertEqual(parsed, ActionProposal("roles.add", MEMBER, target_role_id=role_id))
+        parsed_mention = parse_action(
+            f"add <@&{role_id}> role to <@{MEMBER}>", requester_id=ACTOR,
+            target_ids=[MEMBER], role_ids=[role_id], role_names={})
+        self.assertEqual(parsed_mention, ActionProposal("roles.add", MEMBER, target_role_id=role_id))
 
     def test_compound_catnip_for_multiple_members_and_timeout(self):
         third = 423456789012345678
@@ -135,13 +167,11 @@ class ActionRecognitionTests(unittest.TestCase):
                 with self.assertRaises(ActionValidationError):
                     self.parse(f"timeout <@{MEMBER}> for {quantity} {unit}")
 
-    def test_kick_and_ban_always_require_slash_commands(self):
-        for verb in ("kick", "ban"):
+    def test_kick_and_ban_parse_as_confirmation_required_actions(self):
+        for verb, action in (("kick", "moderation.kick"), ("ban", "moderation.ban")):
             with self.subTest(verb=verb):
-                with self.assertRaises(ActionValidationError) as result:
-                    self.parse(f"Cinnamon, {verb} <@{MEMBER}>")
-                self.assertEqual(result.exception.code, "unsupported_action")
-                self.assertIn("/" + verb, str(result.exception))
+                self.assertEqual(self.parse(f"Cinnamon, {verb} <@{MEMBER}>"),
+                                 ActionProposal(action, MEMBER))
 
     def test_unsupported_privileged_requests_do_not_fall_through(self):
         for text in ("purge 50", "delete the channel", "assign me a role",
@@ -178,7 +208,7 @@ class ProposalValidationTests(unittest.TestCase):
     def test_registry_is_closed_and_proposals_are_frozen(self):
         self.assertEqual(set(ACTION_REGISTRY), {
             "economy.add_catnip", "economy.remove_catnip", "moderation.timeout",
-            "moderation.remove_timeout"})
+            "moderation.remove_timeout", "moderation.kick", "moderation.ban", "roles.add"})
         with self.assertRaises(TypeError):
             ACTION_REGISTRY["python.exec"] = object()
         with self.assertRaises(dataclasses.FrozenInstanceError):
@@ -187,7 +217,7 @@ class ProposalValidationTests(unittest.TestCase):
     def test_unknown_actions_and_untyped_model_objects_are_rejected(self):
         for proposal in (
             ActionProposal("python.exec", MEMBER),
-            ActionProposal("moderation.ban", MEMBER),
+            ActionProposal("moderation.delete", MEMBER),
             {"action": "economy.add_catnip", "target_user_id": MEMBER, "amount": 20},
             '{"action":"economy.add_catnip"}',
         ):
