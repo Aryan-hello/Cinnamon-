@@ -297,15 +297,18 @@ def _normalize_action_word(text: str) -> str:
     if canonical:
         return canonical + clean[match.end():]
 
-    choices = ("add", "give", "remove", "take", "mute", "timeout",
-               "unmute", "untimeout", "kick", "ban", "assign")
-    close = get_close_matches(word, choices, n=2, cutoff=0.72)
-    if close:
-        best_score = SequenceMatcher(None, word, close[0]).ratio()
-        runner_up = (SequenceMatcher(None, word, close[1]).ratio()
-                     if len(close) > 1 else 0.0)
-        if best_score >= 0.72 and best_score - runner_up >= 0.12:
-            return close[0] + clean[match.end():]
+    # Match against canonical verbs and their documented synonyms. Require a
+    # clear margin over the runner-up so an uncertain word is never guessed.
+    scored = sorted(
+        ((SequenceMatcher(None, word, alias).ratio(), alias, target)
+         for alias, target in aliases.items()),
+        reverse=True,
+    )
+    if scored:
+        best_score, _best_alias, best_target = scored[0]
+        runner_up = scored[1][0] if len(scored) > 1 else 0.0
+        if best_score >= 0.78 and best_score - runner_up >= 0.12:
+            return best_target + clean[match.end():]
     return clean
 
 def looks_like_action(text: str) -> bool:
