@@ -202,10 +202,15 @@ class HGRematchView(discord.ui.View):
                 pass
 
 
+HG_COG_INSTANCE = None
+
+
 class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
     """Play a cat-themed elimination minigame"""
 
     def __init__(self, bot: commands.Bot):
+        global HG_COG_INSTANCE
+        HG_COG_INSTANCE = self
         self.bot = bot
         self.active: dict[int, asyncio.Task] = {}
         self.lobbies: dict[int, "HGLobbyView"] = {}  # channel_id -> lobby not yet started
@@ -583,6 +588,42 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
 
     def _busy(self, channel_id: int) -> bool:
         return channel_id in self.active or channel_id in self.lobbies
+
+    async def start_role_game_from_chat(self, message: discord.Message,
+                                         role: discord.Role, catnip_prize: int = 0) -> str:
+        """Run the existing role-based Hangry Games flow from a trusted chat request."""
+        guild, channel, actor = message.guild, message.channel, message.author
+        permissions = actor.guild_permissions
+        if not (permissions.administrator or permissions.manage_messages
+                or permissions.moderate_members):
+            return "You need Manage Messages, Moderate Members, or Administrator to start Hangry Games."
+        if not role or role.guild.id != guild.id or role.is_default() or role.managed:
+            return "Choose a normal, assignable role from this server."
+        if self._busy(channel.id):
+            return "A Hangry Game is already running or has a lobby in this channel."
+        if type(catnip_prize) is not int or not 0 <= catnip_prize <= 200000:
+            return "The winner's prize must be between 0 and 200,000 Catnip."
+        players = {member.id: member for member in role.members if not member.bot}
+        if len(players) < 2:
+            return f"Need at least 2 non-bot members with the **{role.name}** role."
+        error = await self._reserve_budget(guild, actor, catnip_prize)
+        if error:
+            return error
+        await channel.send(
+            f"🐾 **{len(players)}** cats from **{role.name}** enter the arena, hosted by {actor.mention}!"
+            + (f" Winner gets **{catnip_prize:,} Catnip**." if catnip_prize else ""),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        await self._log(guild.id, title="🐾 Hangry Games conversational role launch",
+                        fields=[("Channel", channel.mention), ("Role", f"{role.name} ({role.id})"),
+                                ("Players", str(len(players))), ("Host / requester", f"{actor} ({actor.id})"),
+                                ("Catnip prize", f"{catnip_prize:,}"),
+                                ("Source message ID", str(message.id))])
+        await self.launch(channel, players, actor, None, None,
+                          catnip_prize=catnip_prize, sponsor=actor)
+        return (f"Started Hangry Games with **{len(players)}** members who have the "
+                f"**{role.name}** role" +
+                (f"; the winner receives **{catnip_prize:,} Catnip**." if catnip_prize else "."))
 
     @app_commands.command(name="new", description="Start a Hangry Games lobby")
     @app_commands.describe(host="Who's hosting (defaults to you)",
