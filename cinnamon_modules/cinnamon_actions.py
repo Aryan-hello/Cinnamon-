@@ -230,6 +230,19 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
     if not guild or actor.guild.id != guild.id or target.guild.id != guild.id:
         return "This command can only affect a member of this server."
     me = me or guild.me
+    if action == "actions.history":
+        if (actor.id == guild.owner_id or actor.guild_permissions.administrator
+                or getattr(actor.guild_permissions, "manage_messages", False)
+                or actor.guild_permissions.moderate_members):
+            return None
+        return "You need Manage Messages, Moderate Members, or Administrator to view server action history."
+    if action == "actions.undo_last":
+        if (actor.id == guild.owner_id or actor.guild_permissions.administrator
+                or getattr(actor.guild_permissions, "manage_roles", False)
+                or getattr(actor.guild_permissions, "manage_messages", False)
+                or actor.guild_permissions.moderate_members):
+            return None
+        return "You need an appropriate server moderation or role-management permission to request an undo."
     if action.startswith("economy."):
         if not (actor.id == guild.owner_id or actor.guild_permissions.administrator):
             return "Only the server owner or an Administrator can adjust Catnip."
@@ -362,6 +375,47 @@ async def _ca_record_moderation(gid, receipt_id, record, *, initial=False):
         if result.status == "committed":
             _ca_receipts(gid)[receipt_id] = record
         return result
+
+
+def _ca_recent_records(records, limit=10):
+    if type(limit) is not int or not 1 <= limit <= 25:
+        limit = 10
+    valid = [
+        (str(receipt_id), record)
+        for receipt_id, record in records.items()
+        if isinstance(record, dict) and type(record.get("at")) in (int, float)
+    ]
+    return sorted(valid, key=lambda item: float(item[1].get("at", 0)), reverse=True)[:limit]
+
+
+def _ca_latest_member_action(records, requester_id):
+    for receipt_id, record in _ca_recent_records(records, limit=25):
+        if (record.get("requester_id") == requester_id
+                and record.get("outcome") == "committed"
+                and not str(record.get("action", "")).startswith("actions.")):
+            return receipt_id, record
+    return None, None
+
+
+def _ca_undo_reason(record):
+    if not isinstance(record, dict) or record.get("outcome") != "committed":
+        return "Only a completed action can be undone."
+    if record.get("undone_at") or record.get("undo_receipt_id"):
+        return "That action has already been undone."
+    action = record.get("action")
+    if action in ("economy.add_catnip", "economy.remove_catnip"):
+        return None if type(record.get("actual")) is int and record["actual"] > 0 else "The Catnip receipt has no valid amount."
+    if action == "roles.add":
+        return None if type(record.get("target_role_id")) is int and record["target_role_id"] > 0 else "The role receipt is incomplete."
+    if action == "moderation.timeout":
+        return None if isinstance(record.get("timeout_until"), str) else "This timeout predates safe undo tracking."
+    return "The latest action cannot be safely reversed automatically."
+
+
+def _ca_history_records(gid, limit=10):
+    _ca_prune_receipts(gid)
+    return _ca_recent_records(_ca_receipts(gid), limit=limit)
+
 
 
 async def _ca_admin_catnip_command(interaction, member, amount, add):
