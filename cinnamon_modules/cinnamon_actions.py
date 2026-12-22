@@ -439,6 +439,19 @@ async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, r
         reason = _ca_undo_reason(original)
         if reason:
             return reason
+        prior_undo = next((item for item in _ca_receipts(gid).values()
+                           if isinstance(item, dict) and item.get("undo_of") == original_receipt_id
+                           and item.get("outcome") in ("executing", "uncertain")), None)
+        if prior_undo:
+            return "A previous reversal has an uncertain result. Check the audit log before trying again."
+        completed_undo = next((item for item in _ca_receipts(gid).values()
+                               if isinstance(item, dict) and item.get("undo_of") == original_receipt_id
+                               and item.get("outcome") == "committed"), None)
+        if completed_undo:
+            original["undone_at"] = original.get("undone_at") or _ca_time.time()
+            original["undo_receipt_id"] = completed_undo.get("undo_receipt_id")
+            await _ca_record_moderation(gid, original_receipt_id, original)
+            return "That action has already been reversed."
         guild = bot.get_guild(gid)
         if not guild:
             return "This server is no longer available."
@@ -754,6 +767,8 @@ class _CAConfirm(discord.ui.View):
                                     + _ca_datetime.timedelta(seconds=self.seconds))
                         await target.timeout(deadline if self.action == "moderation.timeout" else None,
                                               reason=reason)
+                        if self.action == "moderation.timeout":
+                            record["timeout_until"] = deadline.isoformat()
                         detail = ("Discord accepted the action." if self.action == "moderation.timeout"
                                   else f"Removed timeout from {target.display_name}.")
                     self.state, accepted = "committed", True
@@ -938,6 +953,7 @@ class _CABatchConfirm(discord.ui.View):
                                 deadline = (_ca_datetime.datetime.now(_ca_datetime.timezone.utc)
                                             + _ca_datetime.timedelta(seconds=item.seconds))
                                 await target.timeout(deadline, reason=f"Cinnamon confirmed batch; requester {actor.id}; receipt {receipt}")
+                                record["timeout_until"] = deadline.isoformat()
                                 outcome = "committed"
                                 results.append(f"{index}. Timed out {target.display_name} for {item.seconds//60}m {item.seconds%60}s.")
                         except ActionValidationError as exc:
@@ -1089,6 +1105,7 @@ async def _ca_execute_immediate(message, proposal, target, *, role=None, suffix=
             deadline = (_ca_datetime.datetime.now(_ca_datetime.timezone.utc)
                         + _ca_datetime.timedelta(seconds=proposal.seconds))
             await target.timeout(deadline, reason=reason)
+            record["timeout_until"] = deadline.isoformat()
             detail = f"Timed out {target.display_name} for {proposal.seconds} seconds."
         else:
             await target.timeout(None, reason=reason)
