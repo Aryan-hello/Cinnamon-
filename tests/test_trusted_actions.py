@@ -208,7 +208,8 @@ def adapter_runtime(guild=None):
             body.append(node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("_ca_"):
             body.append(node)
-        elif isinstance(node, ast.ClassDef) and node.name in ("_CAConfirm", "_CAUndoConfirm"):
+        elif isinstance(node, ast.ClassDef) and node.name in (
+                "_CAConfirm", "_CAUndoConfirm", "_CAUndoBatchConfirm"):
             body.append(node)
     exec(compile(ast.Module(body=body, type_ignores=[]), "cinnamon_actions.py", "exec"), ns)
     ns["_ca_settings"](guild.id)["enabled"] = True
