@@ -1611,6 +1611,11 @@ async def _ca_maybe_handle(message, clean_content):
         _ca_prune_receipts(gid)
         group_context = _CA_CONTEXT.get(context_key)
         if (group_context and group_context.get("kind") == "catnip_group_grant"
+                and group_context.get("expires_at", 0) <= now):
+            _CA_CONTEXT.pop(context_key, None)
+            await refuse("The group undo window expired. Check action history to reverse individual receipts.")
+            return True
+        if (group_context and group_context.get("kind") == "catnip_group_grant"
                 and group_context.get("expires_at", 0) > now
                 and group_context.get("status") in ("committed", "partial", "partial_undo")):
             remaining_receipts = []
