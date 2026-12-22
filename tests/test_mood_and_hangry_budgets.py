@@ -87,8 +87,15 @@ class HangryGameBudgetTests(unittest.TestCase):
         self.assertEqual(roundtrip["scheduled_games"][77], scheduled)
 
         invalid = dict(scheduled, run_at=True)
-        decoded_invalid = ns["_hg_decode_scheduled"]({"77": scheduled, "78": invalid})
+        invalid_reservation = dict(scheduled, budget_reserved=True, budget_week="2026-W51")
+        decoded_invalid = ns["_hg_decode_scheduled"]({
+            "77": scheduled, "78": invalid, "79": invalid_reservation})
         self.assertEqual(set(decoded_invalid), {77})
+        launching = dict(scheduled, status="launching", budget_reserved=True,
+                          budget_week="2026-W51")
+        decoded_launching = ns["_hg_decode_scheduled"]({"80": launching})
+        self.assertTrue(decoded_launching[80]["budget_reserved"])
+        self.assertEqual(decoded_launching[80]["budget_week"], "2026-W51")
 
     def test_budget_reservation_refund_and_host_bonus(self):
         tree = ast.parse((BASE / "hangry_games.py").read_text())
