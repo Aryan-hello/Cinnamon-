@@ -1294,7 +1294,49 @@ async def _ca_maybe_handle(message, clean_content):
     """Consume actions before model generation; never parse generated prose."""
     if not message.guild or not isinstance(message.author, discord.Member):
         return False
-    ids = [member.id for member in message.mentions if not bot.user or member.id != bot.user.id]
+    gid = message.guild.id
+    context_key = (gid, message.channel.id, message.author.id)
+    now = _ca_time.monotonic()
+
+    async def refuse(text):
+        await message.reply("🐾 " + text, mention_author=False,
+                            allowed_mentions=discord.AllowedMentions.none())
+
+    try:
+        amended_amount = parse_amount_amendment(clean_content)
+    except ActionValidationError as exc:
+        await refuse(str(exc))
+        return True
+    context_update = None
+    if amended_amount is not None:
+        context = _CA_CONTEXT.get(context_key)
+        pending_context = _CA_PENDING.get((gid, message.author.id))
+        if pending_context and pending_context.state in ("pending", "executing"):
+            await refuse("There is already a pending confirmation. Cancel it and send a fresh request to change the amount.")
+            return True
+        if not context or context.get("expires_at", 0) <= now:
+            _CA_CONTEXT.pop(context_key, None)
+            await refuse("I don't have a recent completed group Catnip action in this channel to adjust.")
+            return True
+        if context.get("status") != "committed":
+            await refuse("The previous group action did not fully complete, so I won't guess which members need an adjustment. Check the action history first.")
+            return True
+        if amended_amount <= int(context.get("amount", 0)):
+            await refuse("Follow-up corrections can increase a recent group grant only. Use Cinnamon undo my last action to reverse a grant.")
+            return True
+        delta = amended_amount - int(context["amount"])
+        target_ids = list(context.get("target_ids", ()))
+        if not target_ids or len(target_ids) > 20:
+            await refuse("The previous group target list is no longer available for a safe adjustment.")
+            return True
+        proposal = ActionBatch(tuple(
+            ActionProposal("economy.add_catnip", message.author.id,
+                           target_user_id=uid, amount=delta)
+            for uid in target_ids
+        ))
+        context_update = dict(context, key=context_key, amount=amended_amount)
+    else:
+        ids = [member.id for member in message.mentions if not bot.user or member.id != bot.user.id]
     reply_id = None
     if _ca_re.search(r"\b(?:this|that)\s+(?:member|user|person)\b", clean_content, _ca_re.I):
         ref = message.reference.resolved if message.reference else None
@@ -1305,21 +1347,50 @@ async def _ca_maybe_handle(message, clean_content):
                 pass
         if isinstance(ref, discord.Message) and not ref.author.bot and ref.guild and ref.guild.id == message.guild.id:
             reply_id = ref.author.id
-    try:
-        proposal = parse_action(
-            clean_content, requester_id=message.author.id, target_ids=ids,
-            reply_target_id=reply_id,
-            role_ids=[role.id for role in getattr(message, "role_mentions", ())],
-            role_names={role.name: role.id for role in getattr(message.guild, "roles", ()) if getattr(role, "name", None)})
-    except ActionValidationError as exc:
-        await message.reply("🐾 " + str(exc), mention_author=False, allowed_mentions=discord.AllowedMentions.none())
-        return True
-    if proposal is None:
-        return False
-    async def refuse(text):
-        await message.reply("🐾 " + text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
-    gid = message.guild.id
+    if amended_amount is None:
+        try:
+            proposal = parse_action(
+                clean_content, requester_id=message.author.id, target_ids=ids,
+                reply_target_id=reply_id,
+                role_ids=[role.id for role in getattr(message, "role_mentions", ())],
+                role_names={role.name: role.id for role in getattr(message.guild, "roles", ()) if getattr(role, "name", None)})
+        except ActionValidationError as exc:
+            await refuse(str(exc))
+            return True
+        if proposal is None:
+            return False
+
+    role_group_id = 0
+    if isinstance(proposal, ActionProposal) and proposal.action == "economy.add_catnip_role":
+        group_role = message.guild.get_role(proposal.target_role_id)
+        if not group_role or group_role.is_default() or group_role.managed:
+            await refuse("Choose a normal server role, not @everyone or a managed role.")
+            return True
+        group_members = [member for member in group_role.members if not member.bot]
+        if not group_members:
+            await refuse(f"No non-bot members currently have **{group_role.name}**.")
+            return True
+        if len(group_members) > 20:
+            await refuse(f"That role has {len(group_members)} eligible members. Conversational group grants are capped at 20 members per request.")
+            return True
+        role_group_id = group_role.id
+        proposal = ActionBatch(tuple(
+            ActionProposal("economy.add_catnip", message.author.id,
+                           target_user_id=member.id, amount=proposal.amount)
+            for member in group_members
+        ))
+
     proposals = proposal.actions if isinstance(proposal, ActionBatch) else (proposal,)
+    if context_update is None and isinstance(proposal, ActionBatch) and proposals:
+        same_grant = all(item.action == "economy.add_catnip"
+                         and item.amount == proposals[0].amount for item in proposals)
+        if same_grant and len(proposals) <= 20:
+            context_update = {
+                "key": context_key, "kind": "catnip_group_grant",
+                "target_ids": [item.target_user_id for item in proposals],
+                "amount": proposals[0].amount, "role_id": role_group_id,
+                "channel_id": message.channel.id,
+            }
     targets = []
     for item in proposals:
         target = message.guild.get_member(item.target_user_id)
@@ -1357,7 +1428,7 @@ async def _ca_maybe_handle(message, clean_content):
     if not created_at or abs((_ca_datetime.datetime.now(_ca_datetime.timezone.utc) - created_at).total_seconds()) > SOURCE_MAX_AGE_SECONDS:
         await refuse("That request is too old. Send a fresh instruction.")
         return True
-    key, now = (gid, message.author.id), _ca_time.monotonic()
+    key = (gid, message.author.id)
     for source, expires in list(_CA_RECENT_SOURCES.items()):
         if expires <= now:
             _CA_RECENT_SOURCES.pop(source, None)
@@ -1528,11 +1599,14 @@ async def _ca_maybe_handle(message, clean_content):
                 results.append(result_text)
                 if result_text.startswith(("BLOCKED", "NOT COMPLETED", "I couldn't")):
                     break
+            if context_update:
+                _ca_finalize_context(context_update, gid, message.id, proposals)
             await message.reply("\n".join(results), mention_author=False,
                                 allowed_mentions=discord.AllowedMentions.none())
             return True
         view = _CABatchConfirm(gid, message.author.id, proposals, source_id=message.id,
-                               channel_id=message.channel.id)
+                               channel_id=message.channel.id,
+                               context_update=context_update)
         summary = "\n".join(
             f"• {_ca_action_label(item.action, item.seconds, item.amount, message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' and message.guild.get_role(item.target_role_id) else '')} — <@{item.target_user_id}>"
             for item in proposals)
