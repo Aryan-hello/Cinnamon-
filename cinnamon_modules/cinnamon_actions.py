@@ -1360,6 +1360,9 @@ async def _ca_maybe_handle(message, clean_content):
         if proposal is None:
             return False
 
+    if amended_amount is None:
+        # A new accepted instruction supersedes the previous conversational referent.
+        _CA_CONTEXT.pop(context_key, None)
     role_group_id = 0
     if isinstance(proposal, ActionProposal) and proposal.action == "economy.add_catnip_role":
         group_role = message.guild.get_role(proposal.target_role_id)
