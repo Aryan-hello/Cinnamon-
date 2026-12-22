@@ -48,6 +48,7 @@ def _hg_decode_scheduled(raw) -> dict:
             "host_id": host_id, "sponsor_id": sponsor_id,
             "catnip_prize": prize, "run_at": run_at,
             "source_id": source_id, "status": status,
+            "recovery_notified": bool(value.get("recovery_notified", False)),
         }
     return result
 
@@ -688,27 +689,30 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         """Resume only schedules that were durably marked as waiting."""
         for channel_id, record in list(self.scheduled_games.items()):
             if record.get("status", "scheduled") != "scheduled":
-                log.warning("Hangry Games schedule %s in channel %s needs manual review after restart",
-                            record.get("source_id"), channel_id)
-                channel = self.bot.get_channel(channel_id)
-                if channel:
-                    try:
-                        await channel.send(
-                            "⚠️ A scheduled Hangry Game was interrupted while starting. "
-                            "It will not auto-replay. A runner can use "
-                            "**Cinnamon cancel current Hangry Game** to clear it"
-                            + (" and release its reserved Catnip budget." if record.get("budget_reserved") else "."),
-                            allowed_mentions=discord.AllowedMentions.none(),
-                        )
-                    except discord.HTTPException:
-                        pass
-                await self._log(
-                    int(record.get("guild_id", 0)),
-                    title="⚠️ Scheduled Hangry Game needs manual review",
-                    fields=[("Channel ID", str(channel_id)),
-                            ("Source message ID", str(record.get("source_id"))),
-                            ("Budget reserved", str(bool(record.get("budget_reserved"))))],
-                )
+                if not record.get("recovery_notified"):
+                    log.warning("Hangry Games schedule %s in channel %s needs manual review after restart",
+                                record.get("source_id"), channel_id)
+                    channel = self.bot.get_channel(channel_id)
+                    if channel:
+                        try:
+                            await channel.send(
+                                "⚠️ A scheduled Hangry Game was interrupted while starting. "
+                                "It will not auto-replay. A runner can use "
+                                "**Cinnamon cancel current Hangry Game** to clear it"
+                                + (" and release its reserved Catnip budget." if record.get("budget_reserved") else "."),
+                                allowed_mentions=discord.AllowedMentions.none(),
+                            )
+                        except discord.HTTPException:
+                            pass
+                    await self._log(
+                        int(record.get("guild_id", 0)),
+                        title="⚠️ Scheduled Hangry Game needs manual review",
+                        fields=[("Channel ID", str(channel_id)),
+                                ("Source message ID", str(record.get("source_id"))),
+                                ("Budget reserved", str(bool(record.get("budget_reserved"))))],
+                    )
+                    record["recovery_notified"] = True
+                    await self._save()
                 continue
             task = self.scheduled_tasks.get(channel_id)
             if not task or task.done():
