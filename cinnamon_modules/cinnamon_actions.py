@@ -248,11 +248,14 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
         if not (actor.id == guild.owner_id or actor.guild_permissions.administrator):
             return "Only the server owner or an Administrator can adjust Catnip."
         return "Choose a human member of this server." if target.bot else None
-    if action == "hangry.role_game":
+    if action == "hangry.role_preview":
+        return None
+    if action in ("hangry.role_game", "hangry.role_schedule",
+                  "hangry.cancel", "hangry.prize_set"):
         if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
                 or actor.guild_permissions.manage_messages
                 or actor.guild_permissions.moderate_members):
-            return "You need Manage Messages, Moderate Members, or Administrator to start Hangry Games."
+            return "You need Manage Messages, Moderate Members, or Administrator to manage Hangry Games."
         return None
     if action == "roles.add":
         if not me or target.bot or target.id == guild.owner_id:
