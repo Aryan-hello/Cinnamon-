@@ -192,7 +192,7 @@ _REMOVE = re.compile(
 _ACTION_LIKE = re.compile(
     r"^(?:mute\b|timeout\b|time\s+out\b|unmute\b|untimeout\b|"
     r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
-    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{{15,22}}>)|"
+    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
     r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
     r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b)", _FLAGS)
 
