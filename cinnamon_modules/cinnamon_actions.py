@@ -184,7 +184,10 @@ async def _ca_adjust_catnip(gid, requester_id, target_id, amount, add, source_id
             return _ca_adjustment_result("changed", "That balance no longer covers the confirmed removal. Request a new confirmation.")
         actual = amount if add else min(before, amount)
         after = before + actual if add else before - actual
-        record = {"guild_id": gid, "requester_id": requester_id, "target_id": target_id,
+        record = {"guild_id": gid, "requester_id": requester_id,
+                  "requester_name": str(actor), "approver_id": requester_id,
+                  "approver_name": str(actor), "target_id": target_id,
+                  "target_name": str(target),
                   "action": "economy.add_catnip" if add else "economy.remove_catnip",
                   "actual": actual, "before": before, "after": after,
                   "at": _ca_time.time(), "outcome": "committed", "source_id": str(source_id)}
@@ -604,6 +607,17 @@ class _CABatchConfirm(discord.ui.View):
                             results.append(f"{index}. {target.display_name}: {result['status']} — {result.get('reason','not committed')}")
                             break
                         results.append(f"{index}. Added {result['actual']:,} Catnip to {target.display_name}.")
+                        await send_log(self.gid, title="Cinnamon confirmed batch Catnip action",
+                            category="economy", fields=[
+                                ("Requested by", f"{actor} ({actor.id})"),
+                                ("Approved by", f"{actor} ({actor.id})"),
+                                ("Target", f"{target} ({target.id})"),
+                                ("Amount", f"{result['actual']:,} Catnip"),
+                                ("Balance before", str(result.get("before", ""))),
+                                ("Balance after", str(result.get("after", ""))),
+                                ("Source message ID", str(self.source_id)),
+                                ("Receipt", str(result.get("receipt_id", ""))),
+                            ])
                     else:
                         receipt = f"{self.gid}:chat:{self.source_id}:batch:{index}:{target.id}"
                         record = {"guild_id": self.gid, "requester_id": actor.id,
@@ -636,6 +650,17 @@ class _CABatchConfirm(discord.ui.View):
                             outcome = "uncertain"
                             results.append(f"{index}. Timeout result for {target.display_name} is uncertain; check audit log.")
                         await _ca_record_moderation(self.gid, receipt, dict(record, outcome=outcome))
+                        await send_log(self.gid, title="Cinnamon confirmed batch moderation action",
+                            category="moderation", fields=[
+                                ("Requested by", f"{actor} ({actor.id})"),
+                                ("Approved by", f"{actor} ({actor.id})"),
+                                ("Target", f"{target} ({target.id})"),
+                                ("Action", "Timeout"),
+                                ("Duration", f"{item.seconds} seconds"),
+                                ("Outcome", outcome),
+                                ("Source message ID", str(self.source_id)),
+                                ("Receipt", receipt),
+                            ])
                         if outcome != "committed":
                             break
                 except (discord.HTTPException, AttributeError, OSError) as exc:
