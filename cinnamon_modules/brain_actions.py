@@ -319,6 +319,18 @@ def _number(text: str, *, limit: int, label: str) -> int:
     return int(value)
 
 
+def parse_amount_amendment(text: str) -> int | None:
+    """Parse a short follow-up amount correction; context validation happens in the runtime."""
+    clean = _wake_text(text)
+    match = re.fullmatch(
+        rf"(?:actually\s*,?\s*)?(?:make|set|change)\s+(?:it|that)\s+"
+        rf"(?:to\s+)?(?P<amount>{_QUANTITY})(?:\s*catnip)?[.!?]?",
+        clean, _FLAGS)
+    if not match:
+        return None
+    return _number(match["amount"], limit=MAX_CATNIP, label="Catnip amount")
+
+
 def _target(text: str, *, requester_id: int, target_ids: Sequence[int],
             reply_target_id: int | None) -> int:
     ids = set(target_ids)
