@@ -1449,8 +1449,7 @@ async def _ca_maybe_handle(message, clean_content):
             await refuse("The previous group target list is no longer available for a safe adjustment.")
             return True
         proposal = ActionBatch(tuple(
-            ActionProposal("economy.add_catnip", message.author.id,
-                           target_user_id=uid, amount=delta)
+            ActionProposal("economy.add_catnip", uid, amount=delta)
             for uid in target_ids
         ))
         context_update = dict(context, key=context_key, amount=amended_amount)
@@ -1504,8 +1503,7 @@ async def _ca_maybe_handle(message, clean_content):
             return True
         role_group_id = group_role.id
         proposal = ActionBatch(tuple(
-            ActionProposal("economy.add_catnip", message.author.id,
-                           target_user_id=member.id, amount=proposal.amount)
+            ActionProposal("economy.add_catnip", member.id, amount=proposal.amount)
             for member in group_members
         ))
 
