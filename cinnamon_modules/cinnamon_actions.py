@@ -508,6 +508,7 @@ async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, r
             "approver_id": actor.id, "approver_name": str(actor),
             "target_id": target.id, "target_name": str(target),
             "action": "actions.undo", "undo_of": original_receipt_id,
+            "undo_receipt_id": undo_receipt_id,
             "at": _ca_time.time(), "outcome": "executing", "source_id": str(request_id),
         }
         prepared = await _ca_record_moderation(gid, undo_receipt_id, undo_record, initial=True)
@@ -520,9 +521,13 @@ async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, r
             actor = await _ca_fresh_member(guild, requester_id)
             target = await _ca_fresh_member(guild, int(original["target_id"]))
             me = await _ca_fresh_member(guild, guild.me.id)
+            channel = await guild.fetch_channel(channel_id)
+            permissions = channel.permissions_for(me)
             problem = _ca_permission_reason(guild, actor, target, action, me=me)
-            if not _ca_settings(gid).get("enabled", False):
-                problem = "Conversational actions were switched off."
+            if (not _ca_settings(gid).get("enabled", False)
+                    or channel_id in disabled_channels[gid]
+                    or not permissions.view_channel or not permissions.send_messages):
+                problem = "Conversational actions or this channel are no longer available."
             if problem:
                 detail = problem
             elif action == "roles.add":
