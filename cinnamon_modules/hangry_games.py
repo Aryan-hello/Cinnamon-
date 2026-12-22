@@ -27,7 +27,10 @@ def _hg_decode_scheduled(raw) -> dict:
             sponsor_id = value.get("sponsor_id")
             prize = value.get("catnip_prize", 0)
             source_id = value.get("source_id")
-            run_at = float(value.get("run_at"))
+            raw_run_at = value.get("run_at")
+            if type(raw_run_at) not in (int, float):
+                continue
+            run_at = float(raw_run_at)
             status = value.get("status", "scheduled")
         except (TypeError, ValueError, OverflowError):
             continue
