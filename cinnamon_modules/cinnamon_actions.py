@@ -242,9 +242,9 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
         if target.top_role >= me.top_role:
             return "Move Cinnamon's role above the target before assigning roles."
         if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
-                or actor.guild_permissions.manage_roles):
+                or getattr(actor.guild_permissions, "manage_roles", False)):
             return "You need Manage Roles permission for this request."
-        if not me.guild_permissions.manage_roles:
+        if not getattr(me.guild_permissions, "manage_roles", False):
             return "Cinnamon needs Manage Roles permission."
         return None
     if action in ("moderation.kick", "moderation.ban", "moderation.timeout",
