@@ -11,6 +11,44 @@ def _hangry_runner_allowed(interaction: discord.Interaction) -> bool:
     return bool(permissions.administrator or permissions.manage_messages or permissions.moderate_members)
 
 
+def _hg_decode_scheduled(raw) -> dict:
+    """Accept only complete, bounded scheduled-game records from persistence."""
+    result = {}
+    if not isinstance(raw, dict):
+        return result
+    for raw_channel_id, value in raw.items():
+        if not isinstance(value, dict):
+            continue
+        try:
+            channel_id = int(raw_channel_id)
+            guild_id = value.get("guild_id")
+            role_id = value.get("role_id")
+            host_id = value.get("host_id")
+            sponsor_id = value.get("sponsor_id")
+            prize = value.get("catnip_prize", 0)
+            source_id = value.get("source_id")
+            run_at = float(value.get("run_at"))
+            status = value.get("status", "scheduled")
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (channel_id <= 0 or type(guild_id) is not int or guild_id <= 0
+                or type(role_id) is not int or role_id <= 0
+                or type(host_id) is not int or host_id <= 0
+                or type(sponsor_id) is not int or sponsor_id <= 0
+                or type(prize) is not int or not 0 <= prize <= 200000
+                or type(source_id) is not int or source_id <= 0
+                or not 0 < run_at < 10**12 or run_at != run_at
+                or status not in ("scheduled", "launching")):
+            continue
+        result[channel_id] = {
+            "guild_id": guild_id, "channel_id": channel_id, "role_id": role_id,
+            "host_id": host_id, "sponsor_id": sponsor_id,
+            "catnip_prize": prize, "run_at": run_at,
+            "source_id": source_id, "status": status,
+        }
+    return result
+
+
 def _hg_decode(raw: dict) -> dict:
     pair = lambda d: {tuple(map(int, k.split(":"))): v for k, v in d.items()}
     return {
@@ -22,8 +60,7 @@ def _hg_decode(raw: dict) -> dict:
         "log_enabled": {int(k): v for k, v in raw.get("log_enabled", {}).items()},
         "budget_records": pair(raw.get("budget_records", {})),
         "host_records": pair(raw.get("host_records", {})),
-        "scheduled_games": {int(k): v for k, v in raw.get("scheduled_games", {}).items()
-                            if isinstance(v, dict)},
+        "scheduled_games": _hg_decode_scheduled(raw.get("scheduled_games", {})),
     }
 
 
