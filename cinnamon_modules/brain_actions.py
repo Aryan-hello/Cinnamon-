@@ -256,7 +256,7 @@ def _normalize_action_word(text: str) -> str:
         return clean
     word = match.group(1).lower()
     aliases = {"give": "give", "assign": "assign", "timeout": "timeout",
-               "unmute": "unmute", "untimeout": "untimeout", "remove": "remove",
+               "time": "time", "unmute": "unmute", "untimeout": "untimeout", "remove": "remove",
                "take": "take", "kick": "kick", "ban": "ban", "add": "add",
                "mute": "mute"}
     if word in aliases:
