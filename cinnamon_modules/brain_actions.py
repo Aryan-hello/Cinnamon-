@@ -252,12 +252,12 @@ _REMOVE = re.compile(
     rf"(?:remove|take)\s+(?P<amount>{_QUANTITY})\s*(?:catnip\s*)?from\s+"
     rf"(?P<target>{_MENTION}){_END}", _FLAGS)
 _ACTION_LIKE = re.compile(
-    r"^(?:mute\\b|timeout\\b|time\\s+out\\b|unmute\\b|untimeout\\b|"
-    r"remove\\s+(?:the\\s+)?timeout\\b|kick\\b|ban\\b|purge\\b|"
-    r"(?:add|give|remove|take|assign)\\b[^\\n]*(?:\\bcatnip\\b|\\brole\\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
-    r"delete\\b[^\\n]*\\bchannel\\b|lock\\b[^\\n]*\\bchannel\\b|"
-    r"start\\s+(?:(?:a|the)\\s+)?hangry\\s*games?\\b|"
-    r"undo\\b|reverse\\b|revert\\b|(?:show|view|check)\\b[^\\n]*\\baction\\s+history\\b)", _FLAGS)
+    r"^(?:mute\b|timeout\b|time\s+out\b|unmute\b|untimeout\b|"
+    r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
+    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
+    r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
+    r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b|"
+    r"undo\b|reverse\b|revert\b|(?:show|view|check)\b[^\n]*\baction\s+history\b)", _FLAGS)
 
 
 
@@ -428,13 +428,13 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
         raise ActionValidationError("I haven't scheduled a reminder. Use /cinnamon-reminder create.",
                                     code="unsupported_action")
     history = re.fullmatch(
-        r"(?:show|view|check)\\s+(?:(?:my|the)\\s+)?(?:recent\\s+)?"
-        r"(?:action|actions)(?:\\s+history)?|(?:show|view|check)\\s+"
-        r"(?:my\\s+)?action\\s+history", clean, _FLAGS)
+        r"(?:show|view|check)\s+(?:(?:my|the)\s+)?(?:recent\s+)?"
+        r"(?:action|actions)(?:\s+history)?|(?:show|view|check)\s+"
+        r"(?:my\s+)?action\s+history", clean, _FLAGS)
     if history:
         return validate_proposal(ActionProposal("actions.history", requester_id))
     undo = re.fullmatch(
-        r"undo\\s+(?:(?:my|the)\\s+)?(?:last|previous|most\\s+recent)\\s+action",
+        r"undo\s+(?:(?:my|the)\s+)?(?:last|previous|most\s+recent)\s+action",
         clean, _FLAGS)
     if undo:
         return validate_proposal(ActionProposal("actions.undo_last", requester_id))
