@@ -941,8 +941,13 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         lobby = self.lobbies.get(channel.id)
         if not lobby or lobby.started:
             return "Open a Hangry Games lobby first. A running game cannot have its prize changed."
-        if amount and self._budget_limit(actor) == 0:
-            return "You need Manage Messages, Moderate Members, or Administrator to sponsor Catnip."
+        if amount:
+            limit = self._budget_limit(actor)
+            if limit == 0:
+                return "You need Manage Messages, Moderate Members, or Administrator to sponsor Catnip."
+            spent = int(self._budget_record(guild.id, actor.id).get("spent", 0))
+            if limit is not None and spent + amount > limit:
+                return f"Your current weekly budget has only **{max(0, limit - spent):,} Catnip** available."
         lobby.catnip_prize = amount
         lobby.sponsor = actor
         if lobby.message:
