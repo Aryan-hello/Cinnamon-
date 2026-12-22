@@ -298,13 +298,24 @@ async def _ca_refresh_roles(guild):
     guild._roles = {role.id: role for role in roles}
 
 
+def _ca_format_duration(seconds):
+    remaining = max(0, int(seconds))
+    parts = []
+    for unit, size in (("day", 86400), ("hour", 3600),
+                       ("minute", 60), ("second", 1)):
+        count, remaining = divmod(remaining, size)
+        if count:
+            parts.append(f"{count} {unit}{'' if count == 1 else 's'}")
+    return " ".join(parts) or "0 seconds"
+
+
 def _ca_action_impact(action, seconds=0, amount=0, role_name=""):
     if action == "economy.add_catnip":
         return f"Adds {amount:,} Catnip to the member's balance."
     if action == "economy.remove_catnip":
         return f"Removes {amount:,} Catnip from the member's balance."
     if action == "moderation.timeout":
-        return f"Prevents the member from sending messages for {seconds:,} seconds."
+        return f"Prevents the member from sending messages for {_ca_format_duration(seconds)}."
     if action == "moderation.remove_timeout":
         return "Removes the member's current timeout."
     if action == "roles.add":
@@ -318,7 +329,7 @@ def _ca_action_impact(action, seconds=0, amount=0, role_name=""):
 
 def _ca_action_label(action, seconds=0, amount=0, role_name=""):
     if action in ("timeout", "moderation.timeout"):
-        return f"Time out for {seconds} seconds"
+        return f"Time out for {_ca_format_duration(seconds)}"
     if action in ("untimeout", "moderation.remove_timeout"):
         return "Remove timeout"
     if action == "economy.add_catnip":
