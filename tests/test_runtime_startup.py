@@ -58,7 +58,8 @@ async def check_runtime():
             "economy.add_catnip", "economy.remove_catnip",
             "moderation.timeout", "moderation.remove_timeout",
             "moderation.kick", "moderation.ban", "roles.add",
-            "hangry.role_game", "actions.history", "actions.undo_last",
+            "hangry.role_game", "hangry.role_preview", "hangry.role_schedule",
+            "hangry.cancel", "hangry.prize_set", "actions.history", "actions.undo_last",
         }
 
         # Attach the actual GroupCog without its data-loading async_init or the
