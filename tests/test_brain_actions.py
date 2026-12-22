@@ -5,7 +5,8 @@ import unittest
 from cinnamon_modules.brain_actions import (
     ACTION_REGISTRY, CONFIRM_SECONDS, MAX_CATNIP, MAX_TIMEOUT_SECONDS,
     SOURCE_MAX_AGE_SECONDS, ActionBatch, ActionProposal, ActionValidationError, TrustedRequest,
-    looks_like_action, parse_action, requires_confirmation, validate_proposal, validate_request,
+    action_risk_level, looks_like_action, parse_action, requires_confirmation,
+    requires_strong_confirmation, validate_proposal, validate_request,
 )
 
 
@@ -301,6 +302,39 @@ class ConfirmationPolicyTests(unittest.TestCase):
         game = ActionProposal("hangry.role_game", ACTOR, amount=2000,
                               target_role_id=523456789012345678)
         self.assertFalse(requires_confirmation(game))
+
+
+    def test_action_risk_levels_and_strong_confirmation(self):
+        low = ActionProposal("economy.add_catnip", MEMBER, amount=2000)
+        elevated = ActionProposal("economy.add_catnip", MEMBER, amount=5000)
+        large = ActionProposal("economy.add_catnip", MEMBER, amount=50000)
+        timeout = ActionProposal("moderation.timeout", MEMBER, seconds=12 * 60 * 60)
+        kick = ActionProposal("moderation.kick", MEMBER)
+        self.assertEqual(action_risk_level(low), "low")
+        self.assertEqual(action_risk_level(elevated), "elevated")
+        self.assertEqual(action_risk_level(timeout), "high")
+        self.assertEqual(action_risk_level(kick), "high")
+        self.assertEqual(action_risk_level(large), "high")
+        self.assertFalse(requires_strong_confirmation(kick))
+        self.assertTrue(requires_strong_confirmation(large))
+
+        role_id = 523456789012345678
+        role = ActionProposal("roles.add", MEMBER, target_role_id=role_id)
+        self.assertEqual(action_risk_level(role, role_permissions={role_id: 0}), "low")
+        self.assertEqual(action_risk_level(role, role_permissions={role_id: 8}), "elevated")
+
+    def test_batch_risk_uses_aggregate_catnip_and_mass_destructive_count(self):
+        first = ActionProposal("economy.add_catnip", MEMBER, amount=25000)
+        second = ActionProposal("economy.add_catnip", OTHER, amount=25000)
+        batch = ActionBatch((first, second))
+        self.assertEqual(action_risk_level(batch), "high")
+        self.assertTrue(requires_strong_confirmation(batch))
+
+        targets = (MEMBER, OTHER, 423456789012345678)
+        destructive = ActionBatch(tuple(
+            ActionProposal("moderation.kick", uid) for uid in targets))
+        self.assertEqual(action_risk_level(destructive), "critical")
+        self.assertTrue(requires_strong_confirmation(destructive))
 
 
 class ProposalValidationTests(unittest.TestCase):
