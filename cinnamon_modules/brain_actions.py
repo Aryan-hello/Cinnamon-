@@ -192,7 +192,7 @@ _REMOVE = re.compile(
 _ACTION_LIKE = re.compile(
     r"^(?:mute\b|timeout\b|time\s+out\b|unmute\b|untimeout\b|"
     r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
-    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>)|"
+    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
     r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
     r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b)", _FLAGS)
 
@@ -345,7 +345,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
             "hangry.role_game", requester_id, amount=prize,
             target_role_id=role_id))
     if re.match(r"^start\s+(?:(?:a|the)\s+)?(?:hangry\s+games|game)\b", clean, _FLAGS):
-        raise ActionValidationError("Specify a role: 'start Hangry Games with @role and give the winner 2k'.",
+        raise ActionValidationError("Specify a role: 'start Hangry Games with @role and give the winner 2k', or use /hangrygames new.",
                                     code="unsupported_action")
     action_probe = re.sub(r"[\r\n]+", " ", clean)
     if not clean or not _ACTION_LIKE.match(action_probe):
