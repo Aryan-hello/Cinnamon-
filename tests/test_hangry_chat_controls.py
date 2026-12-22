@@ -120,7 +120,7 @@ def load_hangry_controls():
                if isinstance(node, ast.ClassDef) and node.name == "HangryGamesCog")
     keep = {
         "_busy", "preview_role_game_from_chat", "schedule_role_game_from_chat",
-        "_run_scheduled_game", "cancel_from_chat", "set_lobby_prize_from_chat", "on_ready",
+        "_run_scheduled_game", "cancel_from_chat", "set_lobby_prize_from_chat", "on_ready", "_restore_scheduled_games",
         "_reserve_scheduled_budget", "_refund_scheduled_budget",
     }
     methods = [node for node in cog.body
