@@ -1352,8 +1352,8 @@ async def _ca_maybe_handle(message, clean_content):
                 ).strftime("%d %b %Y · %H:%M UTC")
                 card.add_field(
                     name=f"#{index} · {label}"[:256],
-                    value=(f"**Target:** {target_name}\\n**Requested by:** {requester_name}\\n"
-                           f"**Result:** {outcome} · {when}\\n**Receipt:** {receipt_id}")[:1024],
+                    value=(f"**Target:** {target_name}\n**Requested by:** {requester_name}\n"
+                           f"**Result:** {outcome} · {when}\n**Receipt:** {receipt_id}")[:1024],
                     inline=False,
                 )
             card.set_footer(text="Receipt history is retained for 30 days.")
@@ -1388,8 +1388,8 @@ async def _ca_maybe_handle(message, clean_content):
             undo_impact = f"Remove only the timeout Cinnamon set on {target_name}, if it is still the same timeout."
         card = discord.Embed(
             title="🐈 Cinnamon · Review undo request",
-            description=(f"**Original action:** {_ca_action_label(action, int(original.get('seconds', 0)), amount, role_name)}\\n"
-                         f"**Target:** {target_name}\\n**Requested by:** {message.author.display_name}\\n\\n"
+            description=(f"**Original action:** {_ca_action_label(action, int(original.get('seconds', 0)), amount, role_name)}\n"
+                         f"**Target:** {target_name}\n**Requested by:** {message.author.display_name}\n\n"
                          f"**Proposed reversal:** {undo_impact}"),
             color=0xD97732,
         )
