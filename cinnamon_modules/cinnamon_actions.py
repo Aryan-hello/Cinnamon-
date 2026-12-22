@@ -883,6 +883,9 @@ async def _ca_maybe_handle(message, clean_content):
         return True
     if isinstance(proposal, ActionBatch):
         if all(not requires_confirmation(item) for item in proposals):
+            if len(_CA_RECENT_SOURCES) >= 10000:
+                _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
+            _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
             results = []
             for index, (item, target) in enumerate(zip(proposals, targets), 1):
                 try:
@@ -917,6 +920,9 @@ async def _ca_maybe_handle(message, clean_content):
     automatic = not requires_confirmation(
         proposal, role_permissions=role.permissions.value if role else 0)
     if automatic:
+        if len(_CA_RECENT_SOURCES) >= 10000:
+            _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
+        _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
         try:
             result_text = await _ca_execute_immediate(message, proposal, target, role=role)
         except (discord.HTTPException, AttributeError, OSError) as exc:
