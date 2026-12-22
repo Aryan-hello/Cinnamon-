@@ -172,7 +172,7 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertIn("undo_of", ACTIONS)
         self.assertIn("target.remove_roles(", ACTIONS)
         self.assertIn("target.timed_out_until", ACTIONS)
-        self.assertIn("Do not retry blindly", ACTIONS)
+        self.assertIn("do not retry blindly", ACTIONS)
 
     def test_global_integration_and_admin_dashboard(self):
         main=(ROOT/"main.py").read_text(encoding="utf8")
