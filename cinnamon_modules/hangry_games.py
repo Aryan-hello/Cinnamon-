@@ -731,13 +731,14 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                     self.scheduled_games.pop(channel_id, None)
                     await self._save()
                     return
+                reserved = bool(prize)
                 error = await self._reserve_budget(guild, sponsor, prize)
                 if error:
+                    reserved = False
                     await channel.send(f"The scheduled Hangry Game could not start: {error}")
                     self.scheduled_games.pop(channel_id, None)
                     await self._save()
                     return
-                reserved = bool(prize)
                 try:
                     await channel.send(
                         f"🐾 **Scheduled Hangry Games** begins with **{len(players)}** cats from **{role.name}**!",
