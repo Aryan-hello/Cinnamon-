@@ -60,6 +60,7 @@ ACTION_REGISTRY: Mapping[str, ActionSpec] = MappingProxyType({
     "moderation.kick": ActionSpec("kick_members"),
     "moderation.ban": ActionSpec("ban_members"),
     "roles.add": ActionSpec("manage_roles", confirmation_required=False),
+    "hangry.role_game": ActionSpec("hangry_runner", confirmation_required=False),
 })
 
 
@@ -139,6 +140,11 @@ def validate_proposal(proposal: ActionProposal) -> ActionProposal:
         if proposal.amount != 0 or proposal.seconds != 0 or not _positive_id(proposal.target_role_id):
             raise ActionValidationError("Choose one valid role and member.",
                                         code="invalid_role")
+    elif proposal.action == "hangry.role_game":
+        if (not 0 <= proposal.amount <= 200000 or proposal.seconds != 0
+                or not _positive_id(proposal.target_role_id)):
+            raise ActionValidationError("Choose one server role and a prize from 0–200,000 Catnip.",
+                                        code="invalid_game")
     return proposal
 
 
@@ -153,6 +159,8 @@ def requires_confirmation(proposal: ActionProposal, *, role_permissions: int = 0
         return proposal.seconds >= 15 * 60
     if proposal.action == "roles.add":
         return int(role_permissions) != 0
+    if proposal.action == "hangry.role_game":
+        return False
     if proposal.action in ("moderation.kick", "moderation.ban"):
         return True
     return True
@@ -185,7 +193,8 @@ _ACTION_LIKE = re.compile(
     r"^(?:mute\b|timeout\b|time\s+out\b|unmute\b|untimeout\b|"
     r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
     r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>)|"
-    r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b)", _FLAGS)
+    r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
+    r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b)"", _FLAGS)
 
 
 def _wake_text(text: str) -> str:
@@ -322,8 +331,21 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     if re.match(r"^(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b)", clean, _FLAGS):
         raise ActionValidationError("I haven't scheduled a reminder. Use /cinnamon-reminder create.",
                                     code="unsupported_action")
+    game = re.fullmatch(
+        rf"start\s+(?:(?:a|the)\s+)?hangry\s*games?\s+with\s+"
+        rf"(?P<role><@&[0-9]{15,22}>|.+?)"
+        rf"(?:\s+(?:and\s+)?give\s+(?:the\s+)?winner\s+"
+        rf"(?P<prize>{_QUANTITY})(?:\s*catnip)?)?[.!?]?", clean, _FLAGS)
+    if game:
+        role_id = _resolve_role_id(game["role"], role_ids=role_ids,
+                                   role_names=role_names or {})
+        prize = (_number(game["prize"], limit=200000, label="Hangry Games prize")
+                 if game["prize"] else 0)
+        return validate_proposal(ActionProposal(
+            "hangry.role_game", requester_id, amount=prize,
+            target_role_id=role_id))
     if re.match(r"^start\s+(?:(?:a|the)\s+)?(?:hangry\s+games|game)\b", clean, _FLAGS):
-        raise ActionValidationError("Chat game launching isn't available yet. Use /hangrygames new.",
+        raise ActionValidationError("Specify a role: 'start Hangry Games with @role and give the winner 2k'.",
                                     code="unsupported_action")
     action_probe = re.sub(r"[\r\n]+", " ", clean)
     if not clean or not _ACTION_LIKE.match(action_probe):
@@ -338,12 +360,27 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     if multi:
         ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", multi["targets"])]
         all_ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", clean)]
-        if len(ids) < 2 or len(set(ids)) != len(ids) or set(all_ids) != set(target_ids):
+        if len(ids) < 2 or len(ids) > 20 or len(set(ids)) != len(ids) or set(all_ids) != set(target_ids):
             raise ActionValidationError("Every Catnip recipient must be a different, explicit member mention.",
                                         code="ambiguous_target")
         amount = _number(multi["amount"], limit=MAX_CATNIP, label="Catnip amount")
         return ActionBatch(tuple(validate_proposal(ActionProposal("economy.add_catnip", uid, amount=amount))
                                  for uid in ids))
+    # One role can be assigned to a bounded list of explicitly mentioned members.
+    multi_role = re.fullmatch(
+        rf"(?:add|give|assign)\s+(?P<role><@&[0-9]{15,22}>|.+?\s+role)(?:\s+role)?\s+to\s+"
+        rf"(?P<targets>{_MENTION}(?:\s*(?:,|and)\s*{_MENTION})+)[.!?]?", clean, _FLAGS)
+    if multi_role:
+        ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", multi_role["targets"])]
+        all_ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", clean)]
+        if (len(ids) > 20 or len(ids) != len(set(ids))
+                or set(all_ids) != set(target_ids)):
+            raise ActionValidationError("Mention up to 20 different members explicitly for a group role change.",
+                                        code="ambiguous_target")
+        role_id = _resolve_role_id(multi_role["role"], role_ids=role_ids,
+                                   role_names=role_names or {})
+        return ActionBatch(tuple(validate_proposal(ActionProposal(
+            "roles.add", uid, target_role_id=role_id)) for uid in ids))
     # Role assignment: role names and role mentions are both supported.
     role_match = re.fullmatch(
         rf"(?:add|give|assign)\s+(?P<role><@&[0-9]{{15,22}}>|.+?\s+role)(?:\s+role)?\s+to\s+(?P<target>{_MENTION})[.!?]?",
