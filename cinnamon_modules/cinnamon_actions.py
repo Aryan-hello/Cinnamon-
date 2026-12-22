@@ -1028,6 +1028,114 @@ class _CABatchConfirm(discord.ui.View):
                     pass
 
 
+class _CAUndoConfirm(discord.ui.View):
+    """Requester-only confirmation for reversing one recent, eligible receipt."""
+    def __init__(self, gid, requester_id, original_receipt_id, record, *,
+                 source_id, channel_id):
+        super().__init__(timeout=CONFIRM_SECONDS)
+        self.gid, self.requester_id = gid, requester_id
+        self.original_receipt_id = original_receipt_id
+        self.record = _ca_copy.deepcopy(record)
+        self.source_id, self.channel_id = source_id, channel_id
+        self.strong_confirmation = (
+            self.record.get("action") in ("economy.add_catnip", "economy.remove_catnip")
+            and int(self.record.get("actual", 0)) >= 50000
+        )
+        self.armed = False
+        self.used = False
+        self.state = "pending"
+        self.expires_at = _ca_time.monotonic() + CONFIRM_SECONDS
+        self.lock = _ca_asyncio.Lock()
+        self.message = None
+
+    async def interaction_check(self, interaction):
+        if (not interaction.guild or interaction.guild.id != self.gid
+                or interaction.user.id != self.requester_id):
+            await interaction.response.send_message(
+                "Only the original requester can approve this reversal.", ephemeral=True)
+            return False
+        return True
+
+    def _finish(self, state):
+        self.used = True
+        self.state = state
+        if _CA_PENDING.get((self.gid, self.requester_id)) is self:
+            _CA_PENDING.pop((self.gid, self.requester_id), None)
+        self.stop()
+
+    @discord.ui.button(label="Confirm undo", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction, button):
+        if not await self.interaction_check(interaction):
+            return
+        async with self.lock:
+            if self.used:
+                return await interaction.response.send_message(
+                    "This reversal was already handled.", ephemeral=True)
+            if _ca_time.monotonic() >= self.expires_at:
+                self._finish("expired")
+                return await interaction.response.edit_message(
+                    content="Undo confirmation expired. No change was made.",
+                    embed=None, view=None)
+            if self.strong_confirmation and not self.armed:
+                self.armed = True
+                button.label = "Confirm again"
+                await interaction.response.edit_message(
+                    content=("⚠️ **High-impact reversal.** Review the original action and target. "
+                             "Press **Confirm again** within the original 60-second window to reverse it. "
+                             "No change has been made yet."),
+                    view=self,
+                )
+                return
+            self.state = "executing"
+            await interaction.response.defer(ephemeral=True)
+            try:
+                detail = await _ca_perform_undo(
+                    self.gid, self.requester_id, self.channel_id,
+                    self.original_receipt_id, self.source_id,
+                )
+                state = "completed" if detail.startswith(("Reversed ", "Removed ", "That action has already")) else "not_completed"
+            except (discord.HTTPException, AttributeError, OSError) as exc:
+                detail = f"The reversal stopped safely ({type(exc).__name__}). Check action history before retrying."
+                state = "uncertain"
+            self._finish(state)
+            try:
+                await interaction.message.edit(
+                    content=("Undo result: " + detail), embed=None, view=None,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException:
+                pass
+            await interaction.followup.send(detail, ephemeral=True,
+                                            allowed_mentions=discord.AllowedMentions.none())
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, button):
+        if not await self.interaction_check(interaction):
+            return
+        async with self.lock:
+            if self.used:
+                return await interaction.response.send_message(
+                    "This reversal was already handled.", ephemeral=True)
+            self._finish("cancelled")
+            await interaction.response.edit_message(
+                content="Undo cancelled. No change was made.", embed=None, view=None)
+
+    async def on_timeout(self):
+        async with self.lock:
+            if self.used:
+                return
+            self._finish("expired")
+            if self.message:
+                try:
+                    await self.message.edit(
+                        content="Undo confirmation expired. No change was made.",
+                        embed=None, view=None,
+                    )
+                except discord.HTTPException:
+                    pass
+
+
+
 async def _ca_execute_immediate(message, proposal, target, *, role=None, suffix=""):
     """Execute only policy-approved low-risk actions, with fresh checks and receipts."""
     guild, gid = message.guild, message.guild.id
