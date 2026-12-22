@@ -120,7 +120,7 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertEqual(format_duration(86400), "1 day")
         self.assertIn("2,000 Catnip", impact("economy.add_catnip", amount=2000))
         self.assertIn("1,500 Catnip", impact("economy.remove_catnip", amount=1500))
-        self.assertIn("60 seconds", impact("moderation.timeout", seconds=60))
+        self.assertIn("1 minute", impact("moderation.timeout", seconds=60))
         self.assertIn("Yapper", impact("roles.add", role_name="Yapper"))
         self.assertIn("Bans the member", impact("moderation.ban"))
         self.assertIn("Add 2,000 Catnip", label("economy.add_catnip", amount=2000))
