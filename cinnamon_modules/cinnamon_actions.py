@@ -970,7 +970,7 @@ async def _ca_maybe_handle(message, clean_content):
                 results.append(result_text)
                 if result_text.startswith(("BLOCKED", "NOT COMPLETED", "I couldn't")):
                     break
-            await message.reply("\\n".join(results), mention_author=False,
+            await message.reply("\n".join(results), mention_author=False,
                                 allowed_mentions=discord.AllowedMentions.none())
             return True
         view = _CABatchConfirm(gid, message.author.id, proposals, source_id=message.id,
