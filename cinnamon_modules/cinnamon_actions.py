@@ -1362,7 +1362,9 @@ async def _ca_maybe_handle(message, clean_content):
         if proposal is None:
             return False
 
-    if amended_amount is None:
+    if amended_amount is None and not (
+            isinstance(proposal, ActionProposal)
+            and proposal.action in ("actions.history", "actions.undo_last")):
         # A new accepted instruction supersedes the previous conversational referent.
         _CA_CONTEXT.pop(context_key, None)
     role_group_id = 0
