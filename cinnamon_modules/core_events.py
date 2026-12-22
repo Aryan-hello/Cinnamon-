@@ -519,6 +519,7 @@ async def _cinnamon_try_assistance(message, clean_content):
         from cinnamon_modules.brain_actions import (
             ActionValidationError, looks_like_action, parse_amount_amendment)
         action_handler = globals().get("_ca_maybe_handle")
+        contextual_followup = globals().get("_ca_has_contextual_followup")
         channel_id = getattr(getattr(message, "channel", None), "id", None)
         author_id = getattr(getattr(message, "author", None), "id", None)
         context_key = (message.guild.id, channel_id, author_id)
@@ -534,7 +535,8 @@ async def _cinnamon_try_assistance(message, clean_content):
         )
         if ((looks_like_action(clean_content)
              or (amount_followup and has_action_context)
-             or _ca_has_contextual_followup(message, clean_content))
+             or (callable(contextual_followup)
+                 and contextual_followup(message, clean_content)))
                 and callable(action_handler)
                 and await action_handler(message, clean_content)):
             return True
