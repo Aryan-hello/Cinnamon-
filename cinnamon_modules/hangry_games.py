@@ -22,6 +22,8 @@ def _hg_decode(raw: dict) -> dict:
         "log_enabled": {int(k): v for k, v in raw.get("log_enabled", {}).items()},
         "budget_records": pair(raw.get("budget_records", {})),
         "host_records": pair(raw.get("host_records", {})),
+        "scheduled_games": {int(k): v for k, v in raw.get("scheduled_games", {}).items()
+                            if isinstance(v, dict)},
     }
 
 
@@ -36,6 +38,7 @@ def _hg_encode(state: dict) -> dict:
         "log_enabled": {str(k): v for k, v in state["log_enabled"].items()},
         "budget_records": pair(state.get("budget_records", {})),
         "host_records": pair(state.get("host_records", {})),
+        "scheduled_games": {str(k): v for k, v in state.get("scheduled_games", {}).items()},
     }
 
 
@@ -223,6 +226,9 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         self.log_enabled: dict[int, bool] = {}  # guild_id -> whether HG activity is logged (default: on once a channel is set)
         self.budget_records = {}  # (guild, sponsor) -> {week, spent}
         self.host_records = {}  # (guild, sponsor) -> {week, completed, bonus}
+        self.scheduled_games: dict[int, dict] = {}
+        self.scheduled_tasks: dict[int, asyncio.Task] = {}
+        self.schedule_lock = asyncio.Lock()
         self.budget_lock = asyncio.Lock()
 
     async def async_init(self):
@@ -236,6 +242,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         self.log_enabled = data["log_enabled"]
         self.budget_records = data["budget_records"]
         self.host_records = data["host_records"]
+        self.scheduled_games = data.get("scheduled_games", {})
 
     async def _save(self):
         await hg_save_data({
@@ -243,6 +250,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
             "kill_counts": self.kill_counts, "played_counts": self.played_counts,
             "log_channels": self.hg_log_channels, "log_enabled": self.log_enabled,
             "budget_records": self.budget_records, "host_records": self.host_records,
+            "scheduled_games": self.scheduled_games,
         })
 
     @staticmethod
@@ -588,7 +596,8 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
             self.active.pop(channel.id, None)
 
     def _busy(self, channel_id: int) -> bool:
-        return channel_id in self.active or channel_id in self.lobbies
+        return (channel_id in self.active or channel_id in self.lobbies
+                or channel_id in self.scheduled_games)
 
     async def start_role_game_from_chat(self, message: discord.Message,
                                          role: discord.Role, catnip_prize: int = 0) -> str:
