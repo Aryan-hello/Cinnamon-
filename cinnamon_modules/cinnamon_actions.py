@@ -1655,6 +1655,9 @@ async def _ca_maybe_handle(message, clean_content):
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 return True
+            _CA_CONTEXT.pop(context_key, None)
+            await refuse("There are no remaining committed entries from that group grant to reverse.")
+            return True
         original_receipt_id, original = _ca_latest_member_action(
             _ca_receipts(gid), message.author.id)
         if not original:
