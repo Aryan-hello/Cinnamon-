@@ -5,7 +5,7 @@ import unittest
 from cinnamon_modules.brain_actions import (
     ACTION_REGISTRY, CONFIRM_SECONDS, MAX_CATNIP, MAX_TIMEOUT_SECONDS,
     SOURCE_MAX_AGE_SECONDS, ActionBatch, ActionProposal, ActionValidationError, TrustedRequest,
-    parse_action, requires_confirmation, validate_proposal, validate_request,
+    looks_like_action, parse_action, requires_confirmation, validate_proposal, validate_request,
 )
 
 
@@ -112,6 +112,48 @@ class ActionRecognitionTests(unittest.TestCase):
         self.assertEqual(result, ActionBatch((
             ActionProposal("economy.add_catnip", MEMBER, amount=2000),
             ActionProposal("economy.add_catnip", OTHER, amount=2000),
+        )))
+
+    def test_natural_language_action_synonyms(self):
+        cases = (
+            (f"award 2k to <@{MEMBER}>", ActionProposal("economy.add_catnip", MEMBER, amount=2000)),
+            (f"credit 2k Catnip to <@{MEMBER}>", ActionProposal("economy.add_catnip", MEMBER, amount=2000)),
+            (f"grant yapper role to <@{MEMBER}>", ActionProposal("roles.add", MEMBER, target_role_id=523456789012345678)),
+            (f"deduct 500 from <@{MEMBER}>", ActionProposal("economy.remove_catnip", MEMBER, amount=500)),
+            (f"take away 500 Catnip from <@{MEMBER}>", ActionProposal("economy.remove_catnip", MEMBER, amount=500)),
+            (f"silence <@{MEMBER}> for 1 minute", ActionProposal("moderation.timeout", MEMBER, seconds=60)),
+            (f"unsilence <@{MEMBER}>", ActionProposal("moderation.remove_timeout", MEMBER)),
+            (f"expel <@{MEMBER}>", ActionProposal("moderation.kick", MEMBER)),
+            (f"banish <@{MEMBER}>", ActionProposal("moderation.ban", MEMBER)),
+        )
+        for phrase, expected in cases:
+            with self.subTest(phrase=phrase):
+                kwargs = {"role_names": {"Yapper": 523456789012345678}} if "yapper" in phrase else {}
+                result = parse_action(
+                    phrase, requester_id=ACTOR, target_ids=[MEMBER], **kwargs)
+                self.assertEqual(result, expected)
+
+    def test_synonyms_and_typo_prefilter_only_recognize_action_shaped_requests(self):
+        for phrase in (
+            f"Cinnamon, please award 2k to <@{MEMBER}>",
+            f"silnce <@{MEMBER}> for 1 minute",
+            f"kick out <@{MEMBER}>",
+            f"withdraw 500 from <@{MEMBER}>",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(looks_like_action(phrase))
+        for phrase in ("I want to award someone", "What does silence mean?",
+                       "I was kicked out yesterday", "Can you explain bank withdrawals?"):
+            with self.subTest(phrase=phrase):
+                self.assertFalse(looks_like_action(phrase))
+
+    def test_aliases_preserve_multi_member_amount_semantics(self):
+        result = self.parse(
+            f"award 1.5k to <@{MEMBER}> and <@{OTHER}>",
+            mentions=[MEMBER, OTHER])
+        self.assertEqual(result, ActionBatch((
+            ActionProposal("economy.add_catnip", MEMBER, amount=1500),
+            ActionProposal("economy.add_catnip", OTHER, amount=1500),
         )))
 
     def test_near_miss_action_verbs_are_corrected(self):
