@@ -471,7 +471,7 @@ class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
         ns = adapter_runtime()
         await storage(ns)
         message = Message(ns["test_guild"])
-        text = f"add 20 Catnip to <@{TARGET}>"
+        text = f"add 20,000 Catnip to <@{TARGET}>"
         self.assertTrue(await ns["_ca_maybe_handle"](message, text))
         self.assertEqual(len(message.replies), 1)
         self.assertTrue(await ns["_ca_maybe_handle"](message, text))
