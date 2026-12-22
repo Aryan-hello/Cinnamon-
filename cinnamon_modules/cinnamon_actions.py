@@ -965,10 +965,8 @@ async def _ca_maybe_handle(message, clean_content):
             return True
         view = _CABatchConfirm(gid, message.author.id, proposals, source_id=message.id,
                                channel_id=message.channel.id)
-        summary = "\n".join(
-            f"• {_ca_action_label(item.action, item.seconds, item.amount, "
-            f"(message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' "
-            f"and message.guild.get_role(item.target_role_id) else ''))} — <@{item.target_user_id}>"
+        summary = "\\n".join(
+            f"• {_ca_action_label(item.action, item.seconds, item.amount, message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' and message.guild.get_role(item.target_role_id) else '')} — <@{item.target_user_id}>"
             for item in proposals)
         card = discord.Embed(title="🐈 Cinnamon · Confirm all actions",
             description=f"{summary}\n\n**All actions are listed above.** Nothing happens until you confirm.",
