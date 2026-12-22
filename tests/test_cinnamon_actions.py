@@ -74,6 +74,21 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertIsNotNone(fn(guild,admin,build_member(guild,9000,10),"kick"))
         self.assertIsNotNone(fn(guild,mod,ordinary,"kick"))
 
+    def test_role_assignment_checks_member_hierarchy_and_manage_roles(self):
+        fn=load_rules()["_ca_permission_reason"]
+        guild=types.SimpleNamespace(id=30,owner_id=9000)
+        me=build_member(guild,999,100,bot=True)
+        me.guild_permissions=types.SimpleNamespace(manage_roles=True)
+        guild.me=me
+        mod=build_member(guild,111,70,moderator=True)
+        mod.guild_permissions.manage_roles=True
+        ordinary=build_member(guild,222,15)
+        self.assertIsNone(fn(guild,mod,ordinary,"roles.add"))
+        self.assertIsNotNone(fn(guild,mod,build_member(guild,333,90),"roles.add"))
+        self.assertIsNotNone(fn(guild,mod,build_member(guild,9000,1),"roles.add"))
+        no_permission=build_member(guild,444,70,moderator=True)
+        self.assertIsNotNone(fn(guild,no_permission,ordinary,"roles.add"))
+
     def test_opt_in_and_daily_limit(self):
         self.assertIn('server.get("play_enabled", False)',ACTIONS)
         self.assertIn('rec.get("consent", False)',ACTIONS)
