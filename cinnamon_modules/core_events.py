@@ -490,6 +490,27 @@ async def _cinnamon_brain_intent_model_call(prompt: str) -> str:
     return await asyncio.to_thread(_call)
 
 
+def _ca_has_contextual_followup(message, clean_content):
+    """Allow a short amount correction only for its own recent group-action context."""
+    if not getattr(message, "guild", None):
+        return False
+    try:
+        from cinnamon_modules.brain_actions import (
+            ActionValidationError, parse_amount_amendment)
+        amendment = parse_amount_amendment(clean_content) is not None
+    except ActionValidationError:
+        amendment = True
+    if not amendment:
+        return False
+    guild_id = message.guild.id
+    channel_id = getattr(getattr(message, "channel", None), "id", None)
+    author_id = getattr(getattr(message, "author", None), "id", None)
+    if channel_id is None or author_id is None:
+        return False
+    return ((guild_id, channel_id, author_id) in globals().get("_CA_CONTEXT", {})
+            or (guild_id, author_id) in globals().get("_CA_PENDING", {}))
+
+
 async def _cinnamon_try_assistance(message, clean_content):
     """Try the trusted action parser first for every message that invited Cinnamon."""
     # A direct call to Cinnamon is enough to check for a supported admin action;
@@ -511,7 +532,9 @@ async def _cinnamon_try_assistance(message, clean_content):
             or (author_id is not None
                 and (message.guild.id, author_id) in globals().get("_CA_PENDING", {}))
         )
-        if ((looks_like_action(clean_content) or (amount_followup and has_action_context))
+        if ((looks_like_action(clean_content)
+             or (amount_followup and has_action_context)
+             or _ca_has_contextual_followup(message, clean_content))
                 and callable(action_handler)
                 and await action_handler(message, clean_content)):
             return True
@@ -893,7 +916,8 @@ async def on_message(message: discord.Message):
     is_ai_channel = guild_id is not None and ai_channels.get(guild_id) == channel_id
     called_by_name = _cp_direct_name(clean_content)
     called_by_name = bool(called_by_name and is_directly_addressed(content, bot_user_id=None))
-    invited = bool(was_mentioned or was_reply_to_bot or called_by_name)
+    invited = bool(was_mentioned or was_reply_to_bot or called_by_name
+                   or _ca_has_contextual_followup(message, clean_content))
     if not invited:
         if message.guild:
             try:
