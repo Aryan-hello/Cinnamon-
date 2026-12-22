@@ -408,7 +408,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     if batch:
         mentioned = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", batch["targets"])]
         all_ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", clean)]
-        if len(mentioned) < 2 or len(set(mentioned)) != len(mentioned):
+        if len(mentioned) < 2 or len(mentioned) > 20 or len(set(mentioned)) != len(mentioned):
             raise ActionValidationError("List at least two different Catnip recipients.", code="ambiguous_target")
         if sorted(all_ids) != sorted(set(target_ids)) or len(all_ids) != len(set(all_ids)):
             raise ActionValidationError("Every target must be an explicit, unique member mention.", code="ambiguous_target")
