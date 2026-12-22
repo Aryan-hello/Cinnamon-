@@ -432,6 +432,7 @@ async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, r
             await bd_store.ensure_ready_locked()
         if not _ca_storage_ready():
             return "Durable storage is unavailable. No reversal was attempted."
+        _ca_prune_receipts(gid)
 
         original = _ca_copy.deepcopy(_ca_receipts(gid).get(original_receipt_id))
         if not original or original.get("requester_id") != requester_id:
@@ -1378,6 +1379,7 @@ async def _ca_maybe_handle(message, clean_content):
         return True
 
     if isinstance(proposal, ActionProposal) and proposal.action == "actions.undo_last":
+        _ca_prune_receipts(gid)
         original_receipt_id, original = _ca_latest_member_action(
             _ca_receipts(gid), message.author.id)
         if not original:
