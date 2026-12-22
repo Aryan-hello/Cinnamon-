@@ -1431,11 +1431,12 @@ async def _ca_maybe_handle(message, clean_content):
         )
         return True
 
-    if isinstance(proposal, ActionProposal) and proposal.action == "hangry.role_game":
+    if isinstance(proposal, ActionProposal) and proposal.action.startswith("hangry."):
         if len(_CA_RECENT_SOURCES) >= 10000:
             _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
         _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
-        role = message.guild.get_role(proposal.target_role_id)
+        role = (message.guild.get_role(proposal.target_role_id)
+                if proposal.target_role_id else None)
         cog = globals().get("HG_COG_INSTANCE")
         if not cog:
             cog_type = globals().get("HangryGamesCog")
@@ -1447,13 +1448,27 @@ async def _ca_maybe_handle(message, clean_content):
                         cog = cog_type(bot)
                         await cog.async_init()
                         globals()["HG_COG_INSTANCE"] = cog
-        if not cog or not callable(getattr(cog, "start_role_game_from_chat", None)):
+        if not cog:
             await refuse("Hangry Games isn't ready right now. Try /hangrygames role.")
             return True
         try:
-            result_text = await cog.start_role_game_from_chat(message, role, proposal.amount)
-        except (discord.HTTPException, AttributeError, OSError) as exc:
-            result_text = f"Hangry Games could not start safely ({type(exc).__name__})."
+            if proposal.action == "hangry.role_game":
+                result_text = await cog.start_role_game_from_chat(
+                    message, role, proposal.amount)
+            elif proposal.action == "hangry.role_preview":
+                result_text = await cog.preview_role_game_from_chat(message, role)
+            elif proposal.action == "hangry.role_schedule":
+                result_text = await cog.schedule_role_game_from_chat(
+                    message, role, proposal.amount, proposal.seconds)
+            elif proposal.action == "hangry.cancel":
+                result_text = await cog.cancel_from_chat(message)
+            elif proposal.action == "hangry.prize_set":
+                result_text = await cog.set_lobby_prize_from_chat(
+                    message, proposal.amount)
+            else:
+                result_text = "That Hangry Games action is not supported."
+        except (discord.HTTPException, AttributeError, OSError, TypeError, ValueError) as exc:
+            result_text = f"Hangry Games could not complete safely ({type(exc).__name__})."
         await message.reply("🐾 " + result_text, mention_author=False,
                             allowed_mentions=discord.AllowedMentions.none())
         return True
