@@ -197,6 +197,24 @@ class ActionRecognitionTests(unittest.TestCase):
             ActionProposal("roles.add", MEMBER, target_role_id=role_id),
             ActionProposal("roles.add", OTHER, target_role_id=role_id))))
 
+    def test_action_history_and_undo_requests_are_typed(self):
+        for phrase in ("show action history", "show my action history",
+                       "show my recent actions", "view recent action history"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    self.parse(phrase, mentions=[]),
+                    ActionProposal("actions.history", ACTOR))
+        for phrase in ("undo my last action", "undo the previous action",
+                       "reverse my most recent action"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    self.parse(phrase, mentions=[]),
+                    ActionProposal("actions.undo_last", ACTOR))
+        self.assertFalse(requires_confirmation(
+            ActionProposal("actions.history", ACTOR)))
+        self.assertTrue(requires_confirmation(
+            ActionProposal("actions.undo_last", ACTOR)))
+
     def test_role_based_hangry_game_and_catnip_prize_parse(self):
         role_id = 523456789012345678
         for phrase in (
@@ -342,7 +360,7 @@ class ProposalValidationTests(unittest.TestCase):
         self.assertEqual(set(ACTION_REGISTRY), {
             "economy.add_catnip", "economy.remove_catnip", "moderation.timeout",
             "moderation.remove_timeout", "moderation.kick", "moderation.ban", "roles.add",
-            "hangry.role_game"})
+            "hangry.role_game", "actions.history", "actions.undo_last"})
         with self.assertRaises(TypeError):
             ACTION_REGISTRY["python.exec"] = object()
         with self.assertRaises(dataclasses.FrozenInstanceError):
