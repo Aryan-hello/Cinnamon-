@@ -495,9 +495,20 @@ async def _cinnamon_try_assistance(message, clean_content):
     # A direct call to Cinnamon is enough to check for a supported admin action;
     # ordinary conversation still falls through because the parser returns None.
     if message.guild is not None:
-        from cinnamon_modules.brain_actions import looks_like_action
+        from cinnamon_modules.brain_actions import (
+            ActionValidationError, looks_like_action, parse_amount_amendment)
         action_handler = globals().get("_ca_maybe_handle")
-        if (looks_like_action(clean_content) and callable(action_handler)
+        context_key = (message.guild.id, message.channel.id, message.author.id)
+        try:
+            amount_followup = parse_amount_amendment(clean_content) is not None
+        except ActionValidationError:
+            amount_followup = True
+        has_action_context = (
+            context_key in globals().get("_CA_CONTEXT", {})
+            or (message.guild.id, message.author.id) in globals().get("_CA_PENDING", {})
+        )
+        if ((looks_like_action(clean_content) or (amount_followup and has_action_context))
+                and callable(action_handler)
                 and await action_handler(message, clean_content)):
             return True
     from cinnamon_modules.brain_router import classify_intent, Intent
