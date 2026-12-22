@@ -451,6 +451,70 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("undone_at", ns["_ca_receipts"](10)[receipt_id])
 
 
+    async def test_role_assignment_undo_removes_only_the_recorded_role(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        role = Role(333333333333333333, "Yapper", position=5)
+        ns["test_guild"].role_map[role.id] = role
+        ns["test_guild"].members[TARGET].roles = [role]
+        receipt_id = "10:chat:role"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "roles.add", "target_role_id": role.id,
+            "target_role_name": role.name, "at": 100, "outcome": "committed",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 93)
+        self.assertIn("Removed **Yapper**", result)
+        self.assertNotIn(role, ns["test_guild"].members[TARGET].roles)
+        self.assertIn("undone_at", ns["_ca_receipts"](10)[receipt_id])
+
+    async def test_timeout_undo_only_removes_the_exact_timeout_created(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        expected = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)
+        ns["test_guild"].members[TARGET].timed_out_until = expected
+        receipt_id = "10:chat:timeout"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "moderation.timeout", "seconds": 300,
+            "timeout_until": expected.isoformat(), "at": 100, "outcome": "committed",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 94)
+        self.assertIn("Removed the timeout originally set", result)
+        self.assertIsNone(ns["test_guild"].members[TARGET].timed_out_until)
+
+    async def test_conversational_history_and_undo_open_review_previews(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        guild = ns["test_guild"]
+        ns["_ca_receipts"](10)["10:chat:history"] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "economy.add_catnip", "actual": 50000,
+            "before": 0, "after": 50000, "at": 100, "outcome": "committed",
+        }
+
+        history = Message(guild, mid=95)
+        history.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](history, "show action history"))
+        history_embed = history.replies[0][1]["embed"]
+        self.assertIn("Recent server actions", history_embed.kwargs["title"])
+        self.assertEqual(len(history_embed.fields), 1)
+
+        undo = Message(guild, mid=96)
+        undo.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](undo, "undo my last action"))
+        undo_embed = undo.replies[0][1]["embed"]
+        view = undo.replies[0][1]["view"]
+        self.assertIn("Review undo request", undo_embed.kwargs["title"])
+        self.assertTrue(view.strong_confirmation)
+        self.assertFalse(view.used)
+
+
 class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
     async def make_view(self, action="economy.add_catnip", *, amount=20, seconds=0):
         ns = adapter_runtime()
