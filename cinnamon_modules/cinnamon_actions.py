@@ -1490,6 +1490,9 @@ async def _ca_maybe_handle(message, clean_content):
         if group_permission:
             await refuse(group_permission)
             return True
+        if not getattr(message.guild, "chunked", True):
+            await refuse("The server member list is still loading. Try this again once Cinnamon has the full member list.")
+            return True
         group_role = message.guild.get_role(proposal.target_role_id)
         if not group_role or group_role.is_default() or group_role.managed:
             await refuse("Choose a normal server role, not @everyone or a managed role.")
