@@ -92,6 +92,17 @@ class Channel:
         return self.permissions
 
 
+class Role:
+    def __init__(self, rid, name="decorative", position=5):
+        self.id, self.name, self.position = rid, name, position
+        self.managed = False
+        self.permissions = SimpleNamespace(value=0)
+    def is_default(self):
+        return False
+    def __ge__(self, other):
+        return self.position >= other
+
+
 class Guild:
     id, owner_id = 10, 777777777777777777
     def __init__(self):
@@ -104,8 +115,11 @@ class Guild:
                         TARGET: Member(self, TARGET), BOT: self.me}
         self.fresh = dict(self.members)
         self._roles = {}
+        self.role_map = {}
     def get_member(self, uid):
         return self.members.get(uid)
+    def get_role(self, rid):
+        return self.role_map.get(rid)
     async def fetch_member(self, uid):
         if uid not in self.fresh:
             raise HTTPException()
