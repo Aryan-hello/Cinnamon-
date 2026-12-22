@@ -287,6 +287,10 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     """Parse a direct request into a closed, typed action; never authorize it."""
     if type(text) is not str:
         raise ActionValidationError("The request must be text.", code="invalid_request")
+    raw = _wake_text(text)
+    if "\\n" in raw or "\\r" in raw or len(raw) > 2000:
+        raise ActionValidationError("Send one short action request on a single line.",
+                                    code="invalid_request")
     clean = _normalize_action_word(text)
     clean = re.sub(r"\s+", " ", clean).strip()
     if re.match(r"^(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b)", clean, _FLAGS):
