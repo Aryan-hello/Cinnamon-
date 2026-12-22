@@ -225,6 +225,8 @@ async def _ca_adjust_catnip(gid, requester_id, target_id, amount, add, source_id
 
 def _ca_permission_reason(guild, actor, target, action, *, me=None):
     """Re-check the real actor, target, hierarchy and bot permissions."""
+    action = {"timeout": "moderation.timeout",
+              "untimeout": "moderation.remove_timeout"}.get(action, action)
     if not guild or actor.guild.id != guild.id or target.guild.id != guild.id:
         return "This command can only affect a member of this server."
     me = me or guild.me
@@ -823,7 +825,7 @@ async def _ca_maybe_handle(message, clean_content):
         proposal = parse_action(
             clean_content, requester_id=message.author.id, target_ids=ids,
             reply_target_id=reply_id,
-            role_ids=[role.id for role in message.role_mentions],
+            role_ids=[role.id for role in getattr(message, "role_mentions", ())],
             role_names={role.name: role.id for role in message.guild.roles if role.name})
     except ActionValidationError as exc:
         await message.reply("🐾 " + str(exc), mention_author=False, allowed_mentions=discord.AllowedMentions.none())
