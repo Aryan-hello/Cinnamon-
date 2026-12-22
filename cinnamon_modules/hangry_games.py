@@ -350,6 +350,47 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                 rec["spent"] = max(0, int(rec.get("spent", 0)) - prize)
                 await self._save()
 
+    async def _reserve_scheduled_budget(self, guild, sponsor, prize, schedule_record):
+        """Reserve prize and mark the schedule in the same persisted snapshot."""
+        if prize <= 0:
+            schedule_record["budget_reserved"] = False
+            schedule_record["budget_week"] = self._week()
+            await self._save()
+            return None
+        if prize > 200000:
+            return "Maximum prize is 200,000 Catnip per game."
+        async with self.budget_lock:
+            limit = self._budget_limit(sponsor)
+            if limit == 0:
+                return "You need Manage Messages, Moderate Members, or Administrator to sponsor Catnip."
+            rec = self._budget_record(guild.id, sponsor.id)
+            spent = int(rec.get("spent", 0))
+            if limit is not None and spent + prize > limit:
+                return f"You have only **{max(0, limit - spent):,} Catnip** left in this week's hosting budget."
+            rec["spent"] = spent + prize
+            schedule_record["budget_reserved"] = True
+            schedule_record["budget_week"] = rec.get("week", self._week())
+            schedule_record["budget_refunded"] = False
+            await self._save()
+        return None
+
+    async def _refund_scheduled_budget(self, schedule_record):
+        """Idempotently refund a scheduled prize using its persisted reservation marker."""
+        if not schedule_record or not schedule_record.get("budget_reserved"):
+            return False
+        guild_id = int(schedule_record.get("guild_id", 0))
+        sponsor_id = int(schedule_record.get("sponsor_id", 0))
+        prize = int(schedule_record.get("catnip_prize", 0))
+        week = schedule_record.get("budget_week")
+        async with self.budget_lock:
+            rec = self.budget_records.get((guild_id, sponsor_id))
+            if rec and rec.get("week") == week:
+                rec["spent"] = max(0, int(rec.get("spent", 0)) - prize)
+            schedule_record["budget_reserved"] = False
+            schedule_record["budget_refunded"] = True
+            await self._save()
+        return True
+
     async def _host_completed(self, guild_id, host_id):
         """Rare, capped appreciation reward for repeat hosts, not per-match farming."""
         async with self.budget_lock:
@@ -771,10 +812,9 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                     self.scheduled_games.pop(channel_id, None)
                     await self._save()
                     return
-                reserved = bool(prize)
-                error = await self._reserve_budget(guild, sponsor, prize)
+                error = await self._reserve_scheduled_budget(
+                    guild, sponsor, prize, record)
                 if error:
-                    reserved = False
                     await channel.send(f"The scheduled Hangry Game could not start: {error}")
                     self.scheduled_games.pop(channel_id, None)
                     await self._save()
@@ -788,14 +828,14 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                                       catnip_prize=prize, sponsor=sponsor)
                     launched = True
                 except (discord.HTTPException, OSError):
-                    if reserved:
-                        await self._refund_budget(guild.id, sponsor.id, prize, self._week())
-                    await channel.send("The scheduled Hangry Game could not launch safely. No prize was charged.")
+                    if record.get("budget_reserved"):
+                        await self._refund_scheduled_budget(record)
+                    await channel.send("The scheduled Hangry Game could not launch safely. Any reserved prize budget was refunded.")
                 self.scheduled_games.pop(channel_id, None)
                 await self._save()
         except asyncio.CancelledError:
-            if reserved and not launched and sponsor is not None:
-                await self._refund_budget(guild_id, sponsor.id, prize, self._week())
+            if not launched and record and record.get("budget_reserved"):
+                await self._refund_scheduled_budget(record)
             raise
         finally:
             if self.scheduled_tasks.get(channel_id) is asyncio.current_task():
