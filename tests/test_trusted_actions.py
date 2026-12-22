@@ -517,6 +517,52 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(view.used)
 
 
+class ConversationalGroupContext(unittest.IsolatedAsyncioTestCase):
+    async def test_role_group_grant_and_followup_apply_only_the_delta(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        guild = ns["test_guild"]
+        role = Role(444444444444444444, "VIP")
+        role.members = [guild.members[ADMIN], guild.members[TARGET]]
+        guild.role_map[role.id] = role
+
+        first = Message(guild, mid=97)
+        first.role_mentions = [role]
+        self.assertTrue(await ns["_ca_maybe_handle"](
+            first, f"give everyone in <@&{role.id}> 2k"))
+        self.assertEqual(ns["economy_balances"][(10, ADMIN)], 2100)
+        self.assertEqual(ns["economy_balances"][(10, TARGET)], 2100)
+        key = (10, guild.channel.id, ADMIN)
+        context = ns["_CA_CONTEXT"][key]
+        self.assertEqual(context["status"], "committed")
+        self.assertEqual(context["amount"], 2000)
+        self.assertEqual(set(context["target_ids"]), {ADMIN, TARGET})
+
+        followup = Message(guild, mid=98)
+        followup.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](followup, "Actually make it 3k"))
+        updated = ns["_CA_CONTEXT"][key]
+        self.assertEqual(updated["status"], "committed")
+        self.assertEqual(updated["amount"], 3000)
+        self.assertEqual(ns["economy_balances"][(10, ADMIN)], 3100)
+        self.assertEqual(ns["economy_balances"][(10, TARGET)], 3100)
+
+    async def test_role_group_grants_refuse_more_than_twenty_members(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        guild = ns["test_guild"]
+        role = Role(444444444444444445, "Large")
+        role.members = [Member(guild, 1000 + index) for index in range(21)]
+        guild.role_map[role.id] = role
+        message = Message(guild, mid=99)
+        message.role_mentions = [role]
+        self.assertTrue(await ns["_ca_maybe_handle"](
+            message, f"give everyone in <@&{role.id}> 2k"))
+        self.assertIn("capped at 20", message.replies[0][0][0])
+        self.assertFalse(ns["_CA_CONTEXT"])
+        self.assertFalse(ns["test_logs"])
+
+
 class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
     async def make_view(self, action="economy.add_catnip", *, amount=20, seconds=0):
         ns = adapter_runtime()
