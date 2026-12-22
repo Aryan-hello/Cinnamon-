@@ -1190,6 +1190,123 @@ class _CAUndoConfirm(discord.ui.View):
                     pass
 
 
+class _CAUndoBatchConfirm(discord.ui.View):
+    """Requester-only reversal of every committed receipt in a recent group grant."""
+    def __init__(self, gid, requester_id, channel_id, context_key, receipt_ids, *,
+                 source_id, total_amount, member_count):
+        super().__init__(timeout=CONFIRM_SECONDS)
+        self.gid, self.requester_id, self.channel_id = gid, requester_id, channel_id
+        self.context_key, self.receipt_ids = tuple(context_key), tuple(receipt_ids)
+        self.source_id = source_id
+        self.total_amount, self.member_count = int(total_amount), int(member_count)
+        self.strong_confirmation = self.total_amount >= 50000
+        self.armed = False
+        self.used = False
+        self.state = "pending"
+        self.expires_at = _ca_time.monotonic() + CONFIRM_SECONDS
+        self.lock = _ca_asyncio.Lock()
+        self.message = None
+
+    async def interaction_check(self, interaction):
+        if (not interaction.guild or interaction.guild.id != self.gid
+                or interaction.user.id != self.requester_id):
+            await interaction.response.send_message(
+                "Only the original requester can approve this group reversal.", ephemeral=True)
+            return False
+        return True
+
+    def _finish(self, state):
+        self.used = True
+        self.state = state
+        if _CA_PENDING.get((self.gid, self.requester_id)) is self:
+            _CA_PENDING.pop((self.gid, self.requester_id), None)
+        self.stop()
+
+    @discord.ui.button(label="Confirm group undo", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction, button):
+        if not await self.interaction_check(interaction):
+            return
+        async with self.lock:
+            if self.used:
+                return await interaction.response.send_message(
+                    "This group reversal was already handled.", ephemeral=True)
+            if _ca_time.monotonic() >= self.expires_at:
+                self._finish("expired")
+                return await interaction.response.edit_message(
+                    content="Group undo confirmation expired. No change was made.",
+                    embed=None, view=None)
+            if self.strong_confirmation and not self.armed:
+                self.armed = True
+                button.label = "Confirm again"
+                await interaction.response.edit_message(
+                    content=("⚠️ **High-impact group reversal.** Review the member count and total Catnip. "
+                             "Press **Confirm again** within the original 60-second window. "
+                             "No changes have been made yet."),
+                    view=self,
+                )
+                return
+            self.state = "executing"
+            await interaction.response.defer(ephemeral=True)
+            results = []
+            completed = True
+            for receipt_id in reversed(self.receipt_ids):
+                original = _ca_receipts(self.gid).get(receipt_id)
+                if not original or original.get("outcome") != "committed":
+                    continue
+                if original.get("undone_at"):
+                    continue
+                try:
+                    detail = await _ca_perform_undo(
+                        self.gid, self.requester_id, self.channel_id,
+                        receipt_id, self.source_id)
+                except (discord.HTTPException, AttributeError, OSError, TypeError, ValueError) as exc:
+                    detail = f"Stopped safely ({type(exc).__name__}). Check action history."
+                results.append(detail)
+                if not detail.startswith(("Reversed ", "Removed ", "That action has already")):
+                    completed = False
+                    break
+            context = _CA_CONTEXT.get(self.context_key)
+            if completed:
+                _CA_CONTEXT.pop(self.context_key, None)
+            elif context:
+                context["status"] = "partial_undo"
+            self._finish("completed" if completed else "partial")
+            report = "\n".join(results) or "No remaining committed group receipts needed reversal."
+            try:
+                await interaction.message.edit(
+                    content="Group undo result:\n" + report, embed=None, view=None,
+                    allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                pass
+            await interaction.followup.send(report, ephemeral=True,
+                                            allowed_mentions=discord.AllowedMentions.none())
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, button):
+        if not await self.interaction_check(interaction):
+            return
+        async with self.lock:
+            if self.used:
+                return await interaction.response.send_message(
+                    "This group reversal was already handled.", ephemeral=True)
+            self._finish("cancelled")
+            await interaction.response.edit_message(
+                content="Group undo cancelled. No change was made.", embed=None, view=None)
+
+    async def on_timeout(self):
+        async with self.lock:
+            if self.used:
+                return
+            self._finish("expired")
+            if self.message:
+                try:
+                    await self.message.edit(
+                        content="Group undo confirmation expired. No change was made.",
+                        embed=None, view=None)
+                except discord.HTTPException:
+                    pass
+
+
 
 async def _ca_execute_immediate(message, proposal, target, *, role=None, suffix=""):
     """Execute only policy-approved low-risk actions, with fresh checks and receipts."""
