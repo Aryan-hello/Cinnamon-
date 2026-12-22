@@ -138,6 +138,41 @@ class ActionRecognitionTests(unittest.TestCase):
             target_ids=[MEMBER], role_ids=[role_id], role_names={})
         self.assertEqual(parsed_mention, ActionProposal("roles.add", MEMBER, target_role_id=role_id))
 
+    def test_one_role_can_be_assigned_to_many_members(self):
+        role_id = 523456789012345678
+        third = 423456789012345678
+        targets = [MEMBER, OTHER, third]
+        parsed = parse_action(
+            f"add yapper role to <@{MEMBER}>, <@{OTHER}> and <@{third}>",
+            requester_id=ACTOR, target_ids=targets, role_names={"Yapper": role_id})
+        self.assertEqual(parsed, ActionBatch(tuple(
+            ActionProposal("roles.add", uid, target_role_id=role_id) for uid in targets)))
+        parsed_mention = parse_action(
+            f"assign <@&{role_id}> to <@{MEMBER}> and <@{OTHER}>",
+            requester_id=ACTOR, target_ids=[MEMBER, OTHER], role_ids=[role_id])
+        self.assertEqual(parsed_mention, ActionBatch((
+            ActionProposal("roles.add", MEMBER, target_role_id=role_id),
+            ActionProposal("roles.add", OTHER, target_role_id=role_id))))
+
+    def test_role_based_hangry_game_and_catnip_prize_parse(self):
+        role_id = 523456789012345678
+        for phrase in (
+            f"start hangrygame with <@&{role_id}> and give the winner 2k",
+            f"Cinnamon start Hangry Games with <@&{role_id}> and give winner 2k Catnip",
+        ):
+            parsed = parse_action(phrase, requester_id=ACTOR, target_ids=[],
+                                  role_ids=[role_id])
+            self.assertEqual(parsed, ActionProposal(
+                "hangry.role_game", ACTOR, amount=2000, target_role_id=role_id))
+        parsed_name = parse_action(
+            "start hangry games with Yapper role", requester_id=ACTOR,
+            target_ids=[], role_names={"Yapper": role_id})
+        self.assertEqual(parsed_name, ActionProposal(
+            "hangry.role_game", ACTOR, target_role_id=role_id))
+        with self.assertRaises(ActionValidationError):
+            parse_action(f"start hangrygame with <@&{role_id}> and give winner 201k",
+                         requester_id=ACTOR, target_ids=[], role_ids=[role_id])
+
     def test_compound_catnip_for_multiple_members_and_timeout(self):
         third = 423456789012345678
         text = f"add 2k catnip to <@{MEMBER}> and <@{OTHER}> and mute <@{third}> for 10 minutes"
@@ -221,13 +256,17 @@ class ConfirmationPolicyTests(unittest.TestCase):
         role = ActionProposal("roles.add", MEMBER, target_role_id=523456789012345678)
         self.assertFalse(requires_confirmation(role, role_permissions=0))
         self.assertTrue(requires_confirmation(role, role_permissions=1))
+        game = ActionProposal("hangry.role_game", ACTOR, amount=2000,
+                              target_role_id=523456789012345678)
+        self.assertFalse(requires_confirmation(game))
 
 
 class ProposalValidationTests(unittest.TestCase):
     def test_registry_is_closed_and_proposals_are_frozen(self):
         self.assertEqual(set(ACTION_REGISTRY), {
             "economy.add_catnip", "economy.remove_catnip", "moderation.timeout",
-            "moderation.remove_timeout", "moderation.kick", "moderation.ban", "roles.add"})
+            "moderation.remove_timeout", "moderation.kick", "moderation.ban", "roles.add",
+            "hangry.role_game"})
         with self.assertRaises(TypeError):
             ACTION_REGISTRY["python.exec"] = object()
         with self.assertRaises(dataclasses.FrozenInstanceError):
@@ -252,6 +291,7 @@ class ProposalValidationTests(unittest.TestCase):
             ActionProposal("economy.remove_catnip", MEMBER, -1),
             ActionProposal("economy.add_catnip", MEMBER, MAX_CATNIP + 1),
             ActionProposal("moderation.timeout", MEMBER, seconds=MAX_TIMEOUT_SECONDS + 1),
+            ActionProposal("hangry.role_game", ACTOR, amount=200001, target_role_id=523456789012345678),
         ):
             with self.subTest(proposal=proposal):
                 with self.assertRaises(ActionValidationError):
