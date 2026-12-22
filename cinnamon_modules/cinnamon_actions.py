@@ -431,7 +431,9 @@ class _CAConfirm(discord.ui.View):
                 self._finish("duplicate")
                 return await interaction.followup.send("This request already has an execution receipt; it won't run again.", ephemeral=True)
             self._finish("executing")  # Cancel cannot claim success while I/O is in flight.
-            label = _ca_action_label(self.action, self.seconds, self.amount)
+            confirmed_role = guild.get_role(self.target_role_id) if self.target_role_id else None
+            label = _ca_action_label(self.action, self.seconds, self.amount,
+                                     confirmed_role.name if confirmed_role else "")
             if self.action.startswith("economy."):
                 if (self.action == "economy.remove_catnip" and
                         economy_balance(self.gid, self.target_id) != self.balance_before):
@@ -860,8 +862,14 @@ async def _ca_maybe_handle(message, clean_content):
         ):
             results = []
             for index, (item, target) in enumerate(zip(proposals, targets), 1):
-                results.append(await _ca_execute_immediate(
-                    message, item, target, suffix=f":batch:{index}:{target.id}"))
+                try:
+                    result_text = await _ca_execute_immediate(
+                        message, item, target, suffix=f":batch:{index}:{target.id}")
+                except (discord.HTTPException, AttributeError, OSError) as exc:
+                    result_text = f"Stopped before action {index}: server verification failed ({type(exc).__name__})."
+                results.append(result_text)
+                if result_text.startswith(("BLOCKED", "NOT COMPLETED", "I couldn't")):
+                    break
             await message.reply("\\n".join(results), mention_author=False,
                                 allowed_mentions=discord.AllowedMentions.none())
             return True
@@ -889,7 +897,10 @@ async def _ca_maybe_handle(message, clean_content):
         or (proposal.action == "roles.add" and role is not None and role.permissions.value == 0)
     )
     if automatic:
-        result_text = await _ca_execute_immediate(message, proposal, target, role=role)
+        try:
+            result_text = await _ca_execute_immediate(message, proposal, target, role=role)
+        except (discord.HTTPException, AttributeError, OSError) as exc:
+            result_text = f"I couldn't verify the server state, so I stopped ({type(exc).__name__})."
         await message.reply(result_text, mention_author=False,
                             allowed_mentions=discord.AllowedMentions.none())
         return True
