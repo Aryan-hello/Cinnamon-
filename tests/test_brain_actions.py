@@ -5,7 +5,8 @@ import unittest
 from cinnamon_modules.brain_actions import (
     ACTION_REGISTRY, CONFIRM_SECONDS, MAX_CATNIP, MAX_TIMEOUT_SECONDS,
     SOURCE_MAX_AGE_SECONDS, ActionBatch, ActionProposal, ActionValidationError, TrustedRequest,
-    action_risk_level, looks_like_action, parse_action, requires_confirmation,
+    action_risk_level, looks_like_action, parse_action, parse_amount_amendment,
+    requires_confirmation,
     requires_strong_confirmation, validate_proposal, validate_request,
 )
 
