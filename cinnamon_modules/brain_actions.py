@@ -320,7 +320,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
                                  for uid in ids))
     # Role assignment: role names and role mentions are both supported.
     role_match = re.fullmatch(
-        rf"(?:add|give|assign)\s+(?P<role><@&[0-9]{{15,22}}>|.+?\s+role)\s+to\s+(?P<target>{_MENTION})[.!?]?",
+        rf"(?:add|give|assign)\s+(?P<role><@&[0-9]{{15,22}}>|.+?\s+role)(?:\s+role)?\s+to\s+(?P<target>{_MENTION})[.!?]?",
         clean, _FLAGS)
     if role_match:
         uid = _target(role_match["target"], requester_id=requester_id,
