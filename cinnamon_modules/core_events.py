@@ -491,7 +491,13 @@ async def _cinnamon_brain_intent_model_call(prompt: str) -> str:
 
 
 async def _cinnamon_try_assistance(message, clean_content):
-    """Use deterministic routes first and a gated, non-authoritative AI fallback."""
+    """Try the trusted action parser first for every message that invited Cinnamon."""
+    # A direct call to Cinnamon is enough to check for a supported admin action;
+    # ordinary conversation still falls through because the parser returns None.
+    if message.guild is not None:
+        action_handler = globals().get("_ca_maybe_handle")
+        if callable(action_handler) and await action_handler(message, clean_content):
+            return True
     from cinnamon_modules.brain_router import classify_intent, Intent
     from cinnamon_modules.brain_intent import plan_intent
     from cinnamon_modules.brain_intent_ai import classify_intent_with_fallback
