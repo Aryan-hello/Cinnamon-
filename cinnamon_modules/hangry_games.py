@@ -266,6 +266,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         global HG_COG_INSTANCE
         HG_COG_INSTANCE = self
         self.bot = bot
+        self._data_loaded = False
         self.active: dict[int, asyncio.Task] = {}
         self.lobbies: dict[int, "HGLobbyView"] = {}  # channel_id -> lobby not yet started
         self.game_counts: dict[int, int] = {}  # guild_id -> total games run
@@ -293,6 +294,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         self.budget_records = data["budget_records"]
         self.host_records = data["host_records"]
         self.scheduled_games = data.get("scheduled_games", {})
+        self._data_loaded = True
         if getattr(self.bot, "is_ready", lambda: False)():
             await self._restore_scheduled_games()
 
