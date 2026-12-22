@@ -236,6 +236,23 @@ class ActionRecognitionTests(unittest.TestCase):
             parse_action(f"start hangrygame with <@&{role_id}> and give winner 201k",
                          requester_id=ACTOR, target_ids=[], role_ids=[role_id])
 
+    def test_role_wide_catnip_grants_and_amount_followups(self):
+        role_id = 523456789012345678
+        role_grant = parse_action(
+            f"give everyone in <@&{role_id}> 2k",
+            requester_id=ACTOR, target_ids=[], role_ids=[role_id])
+        self.assertEqual(role_grant, ActionProposal(
+            "economy.add_catnip_role", ACTOR, amount=2000, target_role_id=role_id))
+        named_grant = parse_action(
+            "add 2k to everyone in VIP role",
+            requester_id=ACTOR, target_ids=[], role_names={"VIP": role_id})
+        self.assertEqual(named_grant, role_grant)
+
+        self.assertEqual(parse_amount_amendment("Actually make it 3k"), 3000)
+        self.assertEqual(parse_amount_amendment("change that to 1.5k Catnip"), 1500)
+        self.assertIsNone(parse_amount_amendment("undo my last action"))
+        self.assertTrue(looks_like_action(f"give everyone in <@&{role_id}> 2k"))
+
     def test_hangry_preview_schedule_cancel_and_prize_intents(self):
         role_id = 523456789012345678
         preview = parse_action(
@@ -412,7 +429,8 @@ class ConfirmationPolicyTests(unittest.TestCase):
 class ProposalValidationTests(unittest.TestCase):
     def test_registry_is_closed_and_proposals_are_frozen(self):
         self.assertEqual(set(ACTION_REGISTRY), {
-            "economy.add_catnip", "economy.remove_catnip", "moderation.timeout",
+            "economy.add_catnip", "economy.remove_catnip", "economy.add_catnip_role",
+            "moderation.timeout",
             "moderation.remove_timeout", "moderation.kick", "moderation.ban", "roles.add",
             "hangry.role_game", "hangry.role_preview", "hangry.role_schedule",
             "hangry.cancel", "hangry.prize_set", "actions.history", "actions.undo_last"})
