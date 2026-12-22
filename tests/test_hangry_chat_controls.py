@@ -126,6 +126,8 @@ def load_hangry_controls():
     methods = [node for node in cog.body
                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                and node.name in keep]
+    for method in methods:
+        method.decorator_list = []
     fake_class = ast.ClassDef(name="HangryControls", bases=[], keywords=[],
                               body=methods, decorator_list=[])
     ast.fix_missing_locations(fake_class)
