@@ -853,8 +853,11 @@ async def _ca_maybe_handle(message, clean_content):
         await refuse("Finish or cancel your existing confirmation first.")
         return True
     if isinstance(proposal, ActionBatch):
-        if all(item.action.startswith("economy.") and item.amount < 5000
-               for item in proposals):
+        if all(
+            (item.action.startswith("economy.") and item.amount < 5000)
+            or (item.action == "moderation.timeout" and item.seconds < 15 * 60)
+            for item in proposals
+        ):
             results = []
             for index, (item, target) in enumerate(zip(proposals, targets), 1):
                 results.append(await _ca_execute_immediate(
