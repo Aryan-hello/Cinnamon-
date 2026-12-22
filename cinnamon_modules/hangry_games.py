@@ -28,6 +28,10 @@ def _hg_decode_scheduled(raw) -> dict:
             prize = value.get("catnip_prize", 0)
             source_id = value.get("source_id")
             raw_run_at = value.get("run_at")
+            budget_reserved = value.get("budget_reserved", False)
+            budget_week = value.get("budget_week")
+            budget_refunded = value.get("budget_refunded", False)
+            recovery_notified = value.get("recovery_notified", False)
             if type(raw_run_at) not in (int, float):
                 continue
             run_at = float(raw_run_at)
@@ -40,6 +44,9 @@ def _hg_decode_scheduled(raw) -> dict:
                 or type(sponsor_id) is not int or sponsor_id <= 0
                 or type(prize) is not int or not 0 <= prize <= 200000
                 or type(source_id) is not int or source_id <= 0
+                or type(budget_reserved) is not bool or type(budget_refunded) is not bool
+                or type(recovery_notified) is not bool
+                or (budget_reserved and not isinstance(budget_week, str))
                 or not 0 < run_at < 10**12 or run_at != run_at
                 or status not in ("scheduled", "launching")):
             continue
@@ -48,7 +55,8 @@ def _hg_decode_scheduled(raw) -> dict:
             "host_id": host_id, "sponsor_id": sponsor_id,
             "catnip_prize": prize, "run_at": run_at,
             "source_id": source_id, "status": status,
-            "recovery_notified": bool(value.get("recovery_notified", False)),
+            "budget_reserved": budget_reserved, "budget_week": budget_week,
+            "budget_refunded": budget_refunded, "recovery_notified": recovery_notified,
         }
     return result
 
