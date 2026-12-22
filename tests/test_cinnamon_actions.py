@@ -12,7 +12,7 @@ TREE=ast.parse(ACTIONS)
 
 
 def load_rules():
-    functions={"_ca_permission_reason", "_ca_action_impact", "_ca_action_label"}
+    functions={"_ca_permission_reason", "_ca_action_impact", "_ca_action_label", "_ca_format_duration"}
     body=[]
     for node in TREE.body:
         if isinstance(node,ast.FunctionDef) and node.name in functions:
@@ -115,6 +115,9 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         rules = load_rules()
         impact = rules["_ca_action_impact"]
         label = rules["_ca_action_label"]
+        format_duration = rules["_ca_format_duration"]
+        self.assertEqual(format_duration(3661), "1 hour 1 minute 1 second")
+        self.assertEqual(format_duration(86400), "1 day")
         self.assertIn("2,000 Catnip", impact("economy.add_catnip", amount=2000))
         self.assertIn("1,500 Catnip", impact("economy.remove_catnip", amount=1500))
         self.assertIn("60 seconds", impact("moderation.timeout", seconds=60))
