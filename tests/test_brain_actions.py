@@ -131,7 +131,7 @@ class ActionRecognitionTests(unittest.TestCase):
         role_id = 523456789012345678
         parsed = parse_action(
             f"Cinnamon add yapper role to <@{MEMBER}>", requester_id=ACTOR,
-            target_ids=[MEMBER], role_ids=[role_id], role_names={"Yapper": role_id})
+            target_ids=[MEMBER], role_ids=[], role_names={"Yapper": role_id})
         self.assertEqual(parsed, ActionProposal("roles.add", MEMBER, target_role_id=role_id))
         parsed_mention = parse_action(
             f"add <@&{role_id}> role to <@{MEMBER}>", requester_id=ACTOR,
