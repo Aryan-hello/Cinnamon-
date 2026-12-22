@@ -455,6 +455,7 @@ class _CAConfirm(discord.ui.View):
                           "requester_name": str(actor), "approver_id": interaction.user.id,
                           "approver_name": str(interaction.user), "target_id": target.id,
                           "target_name": str(target), "target_role_id": self.target_role_id,
+                          "target_role_name": confirmed_role.name if confirmed_role else "",
                           "action": self.action, "seconds": self.seconds, "at": _ca_time.time(),
                           "outcome": "executing", "source_id": str(self.source_id)}
                 prepared = await _ca_record_moderation(self.gid, receipt_id, record, initial=True)
@@ -752,7 +753,9 @@ async def _ca_execute_immediate(message, proposal, target, *, role=None, suffix=
     record = {"guild_id": gid, "requester_id": actor.id, "requester_name": str(actor),
               "approver_id": actor.id, "approver_name": str(actor),
               "target_id": target.id, "target_name": str(target),
-              "target_role_id": proposal.target_role_id, "action": proposal.action,
+              "target_role_id": proposal.target_role_id,
+              "target_role_name": role.name if role else "",
+              "action": proposal.action,
               "seconds": proposal.seconds, "at": _ca_time.time(),
               "outcome": "executing", "source_id": str(message.id)}
     prepared = await _ca_record_moderation(gid, receipt_id, record, initial=True)
@@ -801,7 +804,8 @@ async def _ca_execute_immediate(message, proposal, target, *, role=None, suffix=
                    fields=[("Requested by", f"{actor} ({actor.id})"),
                            ("Approved by", f"{actor} ({actor.id})"),
                            ("Target", f"{target} ({target.id})"),
-                           ("Action", proposal.action), ("Outcome", outcome),
+                           ("Action", f"Add role {role.name}" if proposal.action == "roles.add" and role else proposal.action),
+                           ("Outcome", outcome),
                            ("Source message ID", str(message.id)), ("Receipt", receipt_id)])
     return detail
 
