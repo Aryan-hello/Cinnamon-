@@ -498,14 +498,18 @@ async def _cinnamon_try_assistance(message, clean_content):
         from cinnamon_modules.brain_actions import (
             ActionValidationError, looks_like_action, parse_amount_amendment)
         action_handler = globals().get("_ca_maybe_handle")
-        context_key = (message.guild.id, message.channel.id, message.author.id)
+        channel_id = getattr(getattr(message, "channel", None), "id", None)
+        author_id = getattr(getattr(message, "author", None), "id", None)
+        context_key = (message.guild.id, channel_id, author_id)
         try:
             amount_followup = parse_amount_amendment(clean_content) is not None
         except ActionValidationError:
             amount_followup = True
         has_action_context = (
-            context_key in globals().get("_CA_CONTEXT", {})
-            or (message.guild.id, message.author.id) in globals().get("_CA_PENDING", {})
+            (channel_id is not None and author_id is not None
+             and context_key in globals().get("_CA_CONTEXT", {}))
+            or (author_id is not None
+                and (message.guild.id, author_id) in globals().get("_CA_PENDING", {}))
         )
         if ((looks_like_action(clean_content) or (amount_followup and has_action_context))
                 and callable(action_handler)
