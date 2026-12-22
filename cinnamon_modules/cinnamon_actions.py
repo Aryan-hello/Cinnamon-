@@ -680,6 +680,103 @@ class _CABatchConfirm(discord.ui.View):
                 pass
 
 
+async def _ca_execute_immediate(message, proposal, target, *, role=None, suffix=""):
+    """Execute only policy-approved low-risk actions, with fresh checks and receipts."""
+    guild, gid = message.guild, message.guild.id
+    requester_id = message.author.id
+    source = f"chat:{message.id}{suffix}"
+    await _ca_refresh_roles(guild)
+    actor = await _ca_fresh_member(guild, requester_id)
+    target = await _ca_fresh_member(guild, target.id)
+    me = await _ca_fresh_member(guild, guild.me.id)
+    problem = _ca_permission_reason(guild, actor, target, proposal.action, me=me)
+    if problem:
+        return f"BLOCKED for {target.display_name}: {problem}"
+    if proposal.action == "roles.add":
+        role = guild.get_role(proposal.target_role_id)
+        if (not role or role.is_default() or role.managed or role.permissions.value != 0
+                or role >= me.top_role
+                or (actor.id != guild.owner_id and role >= actor.top_role)):
+            return f"BLOCKED: {role.name if role else 'That role'} is not an ordinary assignable decorative role."
+        if role in target.roles:
+            return f"{target.display_name} already has {role.name}."
+    if proposal.action.startswith("economy."):
+        result = await _ca_adjust_catnip(
+            gid, actor.id, target.id, proposal.amount,
+            proposal.action == "economy.add_catnip", source,
+            conversational=True, channel_id=message.channel.id)
+        if result["status"] != "committed":
+            return f"NOT COMPLETED for {target.display_name}: {result.get('reason') or result['status']}."
+        detail = (f"{'Added' if proposal.action == 'economy.add_catnip' else 'Removed'} "
+                  f"{result['actual']:,} Catnip {'to' if proposal.action == 'economy.add_catnip' else 'from'} "
+                  f"{target.display_name}. New balance: {result['after']:,}.")
+        await send_log(gid, title="Cinnamon direct Catnip action", category="economy", fields=[
+            ("Requested by", f"{actor} ({actor.id})"),
+            ("Approved by", f"{actor} ({actor.id})"),
+            ("Target", f"{target} ({target.id})"),
+            ("Action", detail), ("Source message ID", str(message.id)),
+            ("Receipt", result.get("receipt_id", "")),
+        ])
+        return detail
+
+    receipt_id = f"{gid}:{source}"
+    record = {"guild_id": gid, "requester_id": actor.id, "requester_name": str(actor),
+              "approver_id": actor.id, "approver_name": str(actor),
+              "target_id": target.id, "target_name": str(target),
+              "target_role_id": proposal.target_role_id, "action": proposal.action,
+              "seconds": proposal.seconds, "at": _ca_time.time(),
+              "outcome": "executing", "source_id": str(message.id)}
+    prepared = await _ca_record_moderation(gid, receipt_id, record, initial=True)
+    if not prepared or prepared.status != "committed":
+        return "I couldn't durably record this action, so I did not attempt it."
+    # Re-check after the durable intent write and immediately before Discord.
+    try:
+        await _ca_refresh_roles(guild)
+        actor = await _ca_fresh_member(guild, requester_id)
+        target = await _ca_fresh_member(guild, target.id)
+        me = await _ca_fresh_member(guild, guild.me.id)
+        problem = _ca_permission_reason(guild, actor, target, proposal.action, me=me)
+        if proposal.action == "roles.add":
+            role = guild.get_role(proposal.target_role_id)
+            if (not role or role.is_default() or role.managed or role.permissions.value != 0
+                    or role >= me.top_role
+                    or (actor.id != guild.owner_id and role >= actor.top_role)):
+                problem = "The selected role is no longer an assignable decorative role."
+        if not _ca_settings(gid).get("enabled", False):
+            problem = "Conversational actions were switched off."
+        if problem:
+            await _ca_record_moderation(gid, receipt_id, dict(record, outcome="refused"))
+            return f"BLOCKED for {target.display_name}: {problem}"
+        reason = f"Cinnamon direct action; requester {actor.id}; receipt {receipt_id}"
+        if proposal.action == "roles.add":
+            await target.add_roles(role, reason=reason)
+            detail = f"Added decorative role **{role.name}** to {target.display_name}."
+        elif proposal.action == "moderation.timeout":
+            deadline = (_ca_datetime.datetime.now(_ca_datetime.timezone.utc)
+                        + _ca_datetime.timedelta(seconds=proposal.seconds))
+            await target.timeout(deadline, reason=reason)
+            detail = f"Timed out {target.display_name} for {proposal.seconds} seconds."
+        else:
+            await target.timeout(None, reason=reason)
+            detail = f"Removed the timeout from {target.display_name}."
+        outcome = "committed"
+    except discord.Forbidden:
+        outcome, detail = "failed", "Discord refused the action. Check Cinnamon's permissions and role hierarchy."
+    except (discord.HTTPException, _ca_asyncio.TimeoutError, OSError):
+        outcome, detail = "uncertain", "Discord's result is uncertain. Check the audit log before retrying."
+    saved = await _ca_record_moderation(gid, receipt_id, dict(record, outcome=outcome))
+    if not saved or saved.status != "committed":
+        detail += " The durable receipt still needs reconciliation."
+    await send_log(gid, title="Cinnamon direct moderation action",
+                   category="roles" if proposal.action == "roles.add" else "moderation",
+                   fields=[("Requested by", f"{actor} ({actor.id})"),
+                           ("Approved by", f"{actor} ({actor.id})"),
+                           ("Target", f"{target} ({target.id})"),
+                           ("Action", proposal.action), ("Outcome", outcome),
+                           ("Source message ID", str(message.id)), ("Receipt", receipt_id)])
+    return detail
+
+
 async def _ca_maybe_handle(message, clean_content):
     """Consume actions before model generation; never parse generated prose."""
     if not message.guild or not isinstance(message.author, discord.Member):
@@ -696,8 +793,11 @@ async def _ca_maybe_handle(message, clean_content):
         if isinstance(ref, discord.Message) and not ref.author.bot and ref.guild and ref.guild.id == message.guild.id:
             reply_id = ref.author.id
     try:
-        proposal = parse_action(clean_content, requester_id=message.author.id,
-                                target_ids=ids, reply_target_id=reply_id)
+        proposal = parse_action(
+            clean_content, requester_id=message.author.id, target_ids=ids,
+            reply_target_id=reply_id,
+            role_ids=[role.id for role in message.role_mentions],
+            role_names={role.name: role.id for role in message.guild.roles if role.name})
     except ActionValidationError as exc:
         await message.reply("🐾 " + str(exc), mention_author=False, allowed_mentions=discord.AllowedMentions.none())
         return True
@@ -717,6 +817,13 @@ async def _ca_maybe_handle(message, clean_content):
         if problem:
             await refuse(f"<@{target.id}>: {problem}")
             return True
+        if item.action == "roles.add":
+            role = message.guild.get_role(item.target_role_id)
+            if (not role or role.is_default() or role.managed
+                    or role >= message.guild.me.top_role
+                    or (message.author.id != message.guild.owner_id and role >= message.author.top_role)):
+                await refuse("That role is protected or above the role hierarchy Cinnamon can manage.")
+                return True
         targets.append(target)
     if not _ca_settings(gid).get("enabled", False):
         await refuse("Conversational actions are switched off. An Administrator can enable them with `/cinnamon-mind actions`. Existing slash commands are available.")
@@ -746,6 +853,15 @@ async def _ca_maybe_handle(message, clean_content):
         await refuse("Finish or cancel your existing confirmation first.")
         return True
     if isinstance(proposal, ActionBatch):
+        if all(item.action.startswith("economy.") and item.amount < 5000
+               for item in proposals):
+            results = []
+            for index, (item, target) in enumerate(zip(proposals, targets), 1):
+                results.append(await _ca_execute_immediate(
+                    message, item, target, suffix=f":batch:{index}:{target.id}"))
+            await message.reply("\\n".join(results), mention_author=False,
+                                allowed_mentions=discord.AllowedMentions.none())
+            return True
         view = _CABatchConfirm(gid, message.author.id, proposals, source_id=message.id,
                                channel_id=message.channel.id)
         summary = "\n".join(
@@ -762,17 +878,31 @@ async def _ca_maybe_handle(message, clean_content):
         return True
 
     target = targets[0]
+    role = (message.guild.get_role(proposal.target_role_id)
+            if proposal.action == "roles.add" else None)
+    automatic = (
+        (proposal.action.startswith("economy.") and proposal.amount < 5000)
+        or (proposal.action == "moderation.timeout" and proposal.seconds < 15 * 60)
+        or (proposal.action == "roles.add" and role is not None and role.permissions.value == 0)
+    )
+    if automatic:
+        result_text = await _ca_execute_immediate(message, proposal, target, role=role)
+        await message.reply(result_text, mention_author=False,
+                            allowed_mentions=discord.AllowedMentions.none())
+        return True
     before = economy_balance(gid, target.id) if proposal.action.startswith("economy.") else None
     if proposal.action == "economy.remove_catnip" and before < proposal.amount:
         await refuse(f"That member has {before:,} Catnip. Request an amount within that balance.")
         return True
     view = _CAConfirm(gid, message.author.id, target.id, proposal.action, proposal.seconds,
-        amount=proposal.amount, source_id=message.id, channel_id=message.channel.id, balance_before=before)
+        amount=proposal.amount, target_role_id=proposal.target_role_id,
+        source_id=message.id, channel_id=message.channel.id, balance_before=before)
     _CA_PENDING[key] = view
     if len(_CA_RECENT_SOURCES) >= 10000:
         _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
     _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
-    label = _ca_action_label(proposal.action, proposal.seconds, proposal.amount)
+    label = _ca_action_label(proposal.action, proposal.seconds, proposal.amount,
+                              role.name if role else "")
     card = discord.Embed(title="🐈 Cinnamon · Confirm this magnificent responsibility",
         description=f"**Action:** {label}\n**Target:** {target.display_name} ({target.id})\n"
                     f"**Requester:** {message.author.display_name} ({message.author.id})\n\n"
