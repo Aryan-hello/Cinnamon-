@@ -599,6 +599,237 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         return (channel_id in self.active or channel_id in self.lobbies
                 or channel_id in self.scheduled_games)
 
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        """Resume only schedules that were durably marked as waiting."""
+        for channel_id, record in list(self.scheduled_games.items()):
+            if record.get("status", "scheduled") != "scheduled":
+                log.warning("Hangry Games schedule %s in channel %s needs manual review after restart",
+                            record.get("source_id"), channel_id)
+                continue
+            task = self.scheduled_tasks.get(channel_id)
+            if not task or task.done():
+                self.scheduled_tasks[channel_id] = asyncio.create_task(
+                    self._run_scheduled_game(channel_id))
+
+    def cog_unload(self):
+        for task in list(self.scheduled_tasks.values()):
+            if not task.done():
+                task.cancel()
+
+    async def preview_role_game_from_chat(self, message: discord.Message,
+                                          role: discord.Role) -> str:
+        if not role or role.guild.id != message.guild.id or role.is_default() or role.managed:
+            return "Choose a normal, assignable role from this server."
+        players = [member for member in role.members if not member.bot]
+        busy = self._busy(message.channel.id)
+        names = ", ".join(member.display_name[:40] for member in players[:8])
+        suffix = f" Eligible members: {names}." if names else ""
+        if busy:
+            suffix += " This channel already has an active, open, or scheduled game."
+        return (f"**{len(players)}** non-bot members currently have **{role.name}**. "
+                f"{'Enough for a game.' if len(players) >= 2 else 'At least 2 are needed.'}"
+                + suffix)
+
+    async def schedule_role_game_from_chat(self, message: discord.Message,
+                                           role: discord.Role, catnip_prize: int = 0,
+                                           delay_seconds: int = 600) -> str:
+        guild, channel, actor = message.guild, message.channel, message.author
+        permissions = actor.guild_permissions
+        if not (permissions.administrator or permissions.manage_messages
+                or permissions.moderate_members):
+            return "You need Manage Messages, Moderate Members, or Administrator to schedule Hangry Games."
+        if not role or role.guild.id != guild.id or role.is_default() or role.managed:
+            return "Choose a normal, assignable role from this server."
+        if type(delay_seconds) is not int or not 60 <= delay_seconds <= 86400:
+            return "Schedule Hangry Games between 1 minute and 24 hours ahead."
+        if type(catnip_prize) is not int or not 0 <= catnip_prize <= 200000:
+            return "The winner's prize must be between 0 and 200,000 Catnip."
+        players = [member for member in role.members if not member.bot]
+        if len(players) < 2:
+            return f"Need at least 2 non-bot members with the **{role.name}** role."
+        if catnip_prize:
+            limit = self._budget_limit(actor)
+            spent = int(self._budget_record(guild.id, actor.id).get("spent", 0))
+            if limit == 0:
+                return "You need Manage Messages, Moderate Members, or Administrator to sponsor Catnip."
+            if limit is not None and spent + catnip_prize > limit:
+                return f"Your current weekly budget has only **{max(0, limit - spent):,} Catnip** available. Budget is rechecked when the game starts."
+        run_at = time.time() + delay_seconds
+        async with self.schedule_lock:
+            if self._busy(channel.id):
+                return "A Hangry Game is already running, open, or scheduled in this channel."
+            self.scheduled_games[channel.id] = {
+                "guild_id": guild.id, "channel_id": channel.id, "role_id": role.id,
+                "host_id": actor.id, "sponsor_id": actor.id,
+                "catnip_prize": catnip_prize, "run_at": run_at,
+                "source_id": message.id, "status": "scheduled",
+            }
+            await self._save()
+            self.scheduled_tasks[channel.id] = asyncio.create_task(
+                self._run_scheduled_game(channel.id))
+        await channel.send(
+            f"⏰ Hangry Games with **{role.name}** are scheduled for <t:{int(run_at)}:R>. "
+            f"Currently eligible: **{len(players)}** members."
+            + (f" Winner prize: **{catnip_prize:,} Catnip** (budget charged only when the game starts)." if catnip_prize else ""),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        await self._log(guild.id, title="⏰ Hangry Games scheduled from chat",
+                        fields=[("Channel", channel.mention), ("Role", f"{role.name} ({role.id})"),
+                                ("Host / sponsor", f"{actor} ({actor.id})"),
+                                ("Run at (UTC)", datetime.datetime.fromtimestamp(run_at, datetime.timezone.utc).isoformat()),
+                                ("Delay seconds", str(delay_seconds)), ("Catnip prize", f"{catnip_prize:,}"),
+                                ("Source message ID", str(message.id))])
+        return f"Scheduled Hangry Games with **{role.name}** in {delay_seconds} seconds."
+
+    async def _run_scheduled_game(self, channel_id: int):
+        reserved = False
+        launched = False
+        sponsor = None
+        prize = 0
+        guild_id = 0
+        try:
+            record = self.scheduled_games.get(channel_id)
+            if not record:
+                return
+            await asyncio.sleep(max(0, float(record.get("run_at", 0)) - time.time()))
+            async with self.schedule_lock:
+                record = self.scheduled_games.get(channel_id)
+                if not record or record.get("status", "scheduled") != "scheduled":
+                    return
+                record["status"] = "launching"
+                self.scheduled_games[channel_id] = record
+                await self._save()
+
+                guild_id = int(record.get("guild_id", 0))
+                guild = self.bot.get_guild(guild_id)
+                if not guild:
+                    self.scheduled_games.pop(channel_id, None)
+                    await self._save()
+                    return
+                try:
+                    channel = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
+                    role = guild.get_role(int(record.get("role_id", 0)))
+                    sponsor_id = int(record.get("sponsor_id", 0))
+                    sponsor = guild.get_member(sponsor_id) or await guild.fetch_member(sponsor_id)
+                    host = guild.get_member(int(record.get("host_id", 0))) or sponsor
+                except (discord.HTTPException, discord.NotFound, discord.Forbidden, ValueError, TypeError):
+                    self.scheduled_games.pop(channel_id, None)
+                    await self._save()
+                    return
+                prize = int(record.get("catnip_prize", 0))
+                if (not role or role.is_default() or role.managed
+                        or channel_id in self.active or channel_id in self.lobbies):
+                    await channel.send("The scheduled Hangry Game was cancelled because its role or channel is no longer available, or another game is already running.")
+                    self.scheduled_games.pop(channel_id, None)
+                    await self._save()
+                    return
+                players = {member.id: member for member in role.members if not member.bot}
+                if len(players) < 2:
+                    await channel.send(f"The scheduled Hangry Game was cancelled: **{role.name}** now has fewer than 2 eligible members.")
+                    self.scheduled_games.pop(channel_id, None)
+                    await self._save()
+                    return
+                error = await self._reserve_budget(guild, sponsor, prize)
+                if error:
+                    await channel.send(f"The scheduled Hangry Game could not start: {error}")
+                    self.scheduled_games.pop(channel_id, None)
+                    await self._save()
+                    return
+                reserved = bool(prize)
+                try:
+                    await channel.send(
+                        f"🐾 **Scheduled Hangry Games** begins with **{len(players)}** cats from **{role.name}**!",
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                    await self.launch(channel, players, host, None, None,
+                                      catnip_prize=prize, sponsor=sponsor)
+                    launched = True
+                except (discord.HTTPException, OSError):
+                    if reserved:
+                        await self._refund_budget(guild.id, sponsor.id, prize, self._week())
+                    await channel.send("The scheduled Hangry Game could not launch safely. No prize was charged.")
+                self.scheduled_games.pop(channel_id, None)
+                await self._save()
+        except asyncio.CancelledError:
+            if reserved and not launched and sponsor is not None:
+                await self._refund_budget(guild_id, sponsor.id, prize, self._week())
+            raise
+        finally:
+            if self.scheduled_tasks.get(channel_id) is asyncio.current_task():
+                self.scheduled_tasks.pop(channel_id, None)
+
+    async def cancel_from_chat(self, message: discord.Message) -> str:
+        actor, guild, channel = message.author, message.guild, message.channel
+        permissions = actor.guild_permissions
+        if not (permissions.administrator or permissions.manage_messages
+                or permissions.moderate_members):
+            return "You need Manage Messages, Moderate Members, or Administrator to cancel Hangry Games."
+        async with self.schedule_lock:
+            scheduled = self.scheduled_games.pop(channel.id, None)
+            if scheduled:
+                task = self.scheduled_tasks.get(channel.id)
+                if task and not task.done():
+                    task.cancel()
+                await self._save()
+        if scheduled:
+            await self._log(guild.id, title="🚫 Scheduled Hangry Games cancelled",
+                            color=discord.Color.red(),
+                            fields=[("Channel", channel.mention), ("Cancelled by", f"{actor} ({actor.id})"),
+                                    ("Original requester ID", str(scheduled.get("host_id"))),
+                                    ("Scheduled source ID", str(scheduled.get("source_id")))])
+            return "Cancelled the scheduled Hangry Game. No Catnip budget was charged."
+        lobby = self.lobbies.pop(channel.id, None)
+        if lobby:
+            lobby.started = True
+            for child in lobby.children:
+                child.disabled = True
+            lobby.stop()
+            if lobby.message:
+                try:
+                    await lobby.message.edit(view=lobby)
+                except discord.HTTPException:
+                    pass
+            await self._log(guild.id, title="🚫 Hangry Games lobby cancelled",
+                            color=discord.Color.red(),
+                            fields=[("Channel", channel.mention), ("Host", f"{lobby.host} ({lobby.host.id})"),
+                                    ("Cancelled by", f"{actor} ({actor.id})"),
+                                    ("Players signed up", str(len(lobby.players)))])
+            return "Cancelled the open Hangry Games lobby."
+        task = self.active.get(channel.id)
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            return "Cancelled the active Hangry Game. Any unawarded Catnip prize is refunded."
+        return "There is no active, open, or scheduled Hangry Game in this channel."
+
+    async def set_lobby_prize_from_chat(self, message: discord.Message, amount: int) -> str:
+        actor, guild, channel = message.author, message.guild, message.channel
+        permissions = actor.guild_permissions
+        if not (permissions.administrator or permissions.manage_messages
+                or permissions.moderate_members):
+            return "You need Manage Messages, Moderate Members, or Administrator to change a Hangry Games prize."
+        if type(amount) is not int or not 0 <= amount <= 200000:
+            return "The winner's prize must be between 0 and 200,000 Catnip."
+        lobby = self.lobbies.get(channel.id)
+        if not lobby or lobby.started:
+            return "Open a Hangry Games lobby first. A running game cannot have its prize changed."
+        if amount and self._budget_limit(actor) == 0:
+            return "You need Manage Messages, Moderate Members, or Administrator to sponsor Catnip."
+        lobby.catnip_prize = amount
+        lobby.sponsor = actor
+        if lobby.message:
+            await lobby.message.edit(embed=lobby.embed(), view=lobby)
+        await self._log(guild.id, title="💰 Hangry Games lobby prize changed",
+                        fields=[("Channel", channel.mention), ("Sponsor", f"{actor} ({actor.id})"),
+                                ("Catnip prize", f"{amount:,}")])
+        return (f"Updated the open lobby's winner prize to **{amount:,} Catnip**."
+                if amount else "Removed the Catnip prize from the open lobby.")
+
     async def start_role_game_from_chat(self, message: discord.Message,
                                          role: discord.Role, catnip_prize: int = 0) -> str:
         """Run the existing role-based Hangry Games flow from a trusted chat request."""
