@@ -418,7 +418,7 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
             "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
             "target_id": TARGET, "target_name": "target",
             "action": "economy.add_catnip", "actual": 50,
-            "before": 150, "after": 200, "at": 100,
+            "before": 150, "after": 200, "at": datetime.datetime.now(datetime.timezone.utc).timestamp(),
             "outcome": "committed", "source_id": "original",
         }
 
@@ -441,7 +441,7 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
             "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
             "target_id": TARGET, "target_name": "target",
             "action": "economy.add_catnip", "actual": 80,
-            "before": 0, "after": 80, "at": 100,
+            "before": 0, "after": 80, "at": datetime.datetime.now(datetime.timezone.utc).timestamp(),
             "outcome": "committed", "source_id": "spent",
         }
 
@@ -462,7 +462,7 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
             "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
             "target_id": TARGET, "target_name": "target",
             "action": "roles.add", "target_role_id": role.id,
-            "target_role_name": role.name, "at": 100, "outcome": "committed",
+            "target_role_name": role.name, "at": datetime.datetime.now(datetime.timezone.utc).timestamp(), "outcome": "committed",
         }
 
         result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 93)
@@ -480,7 +480,7 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
             "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
             "target_id": TARGET, "target_name": "target",
             "action": "moderation.timeout", "seconds": 300,
-            "timeout_until": expected.isoformat(), "at": 100, "outcome": "committed",
+            "timeout_until": expected.isoformat(), "at": datetime.datetime.now(datetime.timezone.utc).timestamp(), "outcome": "committed",
         }
 
         result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 94)
