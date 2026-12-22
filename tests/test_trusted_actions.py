@@ -88,6 +88,9 @@ class Guild:
     def __init__(self):
         self.channel = Channel()
         self.me = Member(self, BOT, mod=True, rank=100, bot=True)
+        self.me.guild_permissions.kick_members = True
+        self.me.guild_permissions.ban_members = True
+        self.me.guild_permissions.manage_roles = True
         self.members = {ADMIN: Member(self, ADMIN, admin=True, rank=90),
                         TARGET: Member(self, TARGET), BOT: self.me}
         self.fresh = dict(self.members)
@@ -477,7 +480,7 @@ class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
         await ns["_ca_maybe_handle"](second, text)
         self.assertIn("existing confirmation", second.replies[0][0][0])
 
-    async def test_expired_source_and_ban_never_open_confirmation(self):
+    async def test_expired_source_is_rejected_and_ban_opens_confirmation(self):
         ns = adapter_runtime()
         await storage(ns)
         message = Message(ns["test_guild"])
@@ -486,8 +489,10 @@ class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
         self.assertIn("too old", message.replies[0][0][0])
         ban = Message(ns["test_guild"], mid=32)
         await ns["_ca_maybe_handle"](ban, f"ban <@{TARGET}>")
-        self.assertIn("slash", ban.replies[0][0][0])
-        self.assertFalse(ns["_CA_PENDING"])
+        pending = ns["_CA_PENDING"][(10, ADMIN)]
+        self.assertEqual(pending.action, "moderation.ban")
+        self.assertEqual(pending.target_id, TARGET)
+        self.assertEqual(len(ban.replies), 1)
 
 
 if __name__ == "__main__":
