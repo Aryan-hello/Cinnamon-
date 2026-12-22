@@ -394,6 +394,49 @@ class CurrencyTransactions(unittest.IsolatedAsyncioTestCase):
         self.assertIn(rid, json.loads(backend.raw)["advanced_features"]["cinnamon_action_receipts_v1"]["10"])
 
 
+class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
+    async def test_catnip_undo_is_durable_and_idempotent(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        ns["economy_balances"][(10, TARGET)] = 200
+        receipt_id = "10:chat:original"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "economy.add_catnip", "actual": 50,
+            "before": 150, "after": 200, "at": 100,
+            "outcome": "committed", "source_id": "original",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 90)
+        self.assertIn("Reversed 50 Catnip", result)
+        self.assertEqual(ns["economy_balance"](10, TARGET), 150)
+        self.assertIn("undone_at", ns["_ca_receipts"](10)[receipt_id])
+        self.assertIn("10:undo:10:chat:original", ns["_ca_receipts"](10))
+
+        again = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 91)
+        self.assertIn("already been undone", again)
+        self.assertEqual(ns["economy_balance"](10, TARGET), 150)
+
+    async def test_catnip_undo_refuses_if_the_grant_has_been_spent(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        ns["economy_balances"][(10, TARGET)] = 30
+        receipt_id = "10:chat:spent"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "economy.add_catnip", "actual": 80,
+            "before": 0, "after": 80, "at": 100,
+            "outcome": "committed", "source_id": "spent",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 92)
+        self.assertIn("balance no longer covers", result)
+        self.assertEqual(ns["economy_balance"](10, TARGET), 30)
+        self.assertNotIn("undone_at", ns["_ca_receipts"](10)[receipt_id])
+
+
 class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
     async def make_view(self, action="economy.add_catnip", *, amount=20, seconds=0):
         ns = adapter_runtime()
