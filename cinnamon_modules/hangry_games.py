@@ -293,6 +293,8 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         self.budget_records = data["budget_records"]
         self.host_records = data["host_records"]
         self.scheduled_games = data.get("scheduled_games", {})
+        if getattr(self.bot, "is_ready", lambda: False)():
+            await self._restore_scheduled_games()
 
     async def _save(self):
         await hg_save_data({
@@ -693,8 +695,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                 or channel_id in self.scheduled_games)
 
 
-    @commands.Cog.listener()
-    async def on_ready(self):
+    async def _restore_scheduled_games(self):
         """Resume only schedules that were durably marked as waiting."""
         for channel_id, record in list(self.scheduled_games.items()):
             if record.get("status", "scheduled") != "scheduled":
@@ -727,6 +728,10 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
             if not task or task.done():
                 self.scheduled_tasks[channel_id] = asyncio.create_task(
                     self._run_scheduled_game(channel_id))
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        await self._restore_scheduled_games()
 
     def cog_unload(self):
         for task in list(self.scheduled_tasks.values()):
