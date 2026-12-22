@@ -57,6 +57,7 @@ async def check_runtime():
         assert set(ACTION_REGISTRY) == {
             "economy.add_catnip", "economy.remove_catnip",
             "moderation.timeout", "moderation.remove_timeout",
+            "moderation.kick", "moderation.ban", "roles.add",
         }
 
         # Attach the actual GroupCog without its data-loading async_init or the
