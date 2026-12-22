@@ -382,14 +382,16 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         sponsor_id = int(schedule_record.get("sponsor_id", 0))
         prize = int(schedule_record.get("catnip_prize", 0))
         week = schedule_record.get("budget_week")
+        refunded = False
         async with self.budget_lock:
             rec = self.budget_records.get((guild_id, sponsor_id))
             if rec and rec.get("week") == week:
                 rec["spent"] = max(0, int(rec.get("spent", 0)) - prize)
+                refunded = True
             schedule_record["budget_reserved"] = False
-            schedule_record["budget_refunded"] = True
+            schedule_record["budget_refunded"] = refunded
             await self._save()
-        return True
+        return refunded
 
     async def _host_completed(self, guild_id, host_id):
         """Rare, capped appreciation reward for repeat hosts, not per-match farming."""
