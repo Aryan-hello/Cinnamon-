@@ -12,7 +12,7 @@ TREE=ast.parse(ACTIONS)
 
 
 def load_rules():
-    functions={"_ca_permission_reason", "_ca_action_impact", "_ca_action_label", "_ca_format_duration"}
+    functions={"_ca_permission_reason", "_ca_action_impact", "_ca_action_label", "_ca_format_duration", "_ca_recent_records", "_ca_latest_member_action", "_ca_undo_reason"}
     body=[]
     for node in TREE.body:
         if isinstance(node,ast.FunctionDef) and node.name in functions:
@@ -142,6 +142,37 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, ACTIONS)
+
+    def test_action_history_is_recent_sorted_and_requester_scoped_for_undo(self):
+        rules = load_rules()
+        records = {
+            "old": {"requester_id": 1, "action": "economy.add_catnip", "outcome": "committed", "at": 1, "actual": 20},
+            "newer_other": {"requester_id": 2, "action": "moderation.ban", "outcome": "committed", "at": 3},
+            "newer_self": {"requester_id": 1, "action": "moderation.kick", "outcome": "committed", "at": 2},
+        }
+        recent = rules["_ca_recent_records"](records, limit=2)
+        self.assertEqual([item[0] for item in recent], ["newer_other", "newer_self"])
+        latest_id, latest = rules["_ca_latest_member_action"](records, 1)
+        self.assertEqual(latest_id, "newer_self")
+        self.assertEqual(latest["action"], "moderation.kick")
+
+    def test_undo_eligibility_is_limited_to_safe_reversible_receipts(self):
+        reason = load_rules()["_ca_undo_reason"]
+        self.assertIsNone(reason({"outcome": "committed", "action": "economy.add_catnip", "actual": 500}))
+        self.assertIsNone(reason({"outcome": "committed", "action": "roles.add", "target_role_id": 55}))
+        self.assertIsNone(reason({"outcome": "committed", "action": "moderation.timeout", "timeout_until": "2026-12-22T18:00:00+00:00"}))
+        self.assertIn("cannot be safely", reason({"outcome": "committed", "action": "moderation.ban"}))
+        self.assertIn("predates", reason({"outcome": "committed", "action": "moderation.timeout"}))
+        self.assertIn("already been undone", reason({"outcome": "committed", "action": "roles.add", "target_role_id": 55, "undone_at": 123}))
+
+    def test_undo_runtime_rechecks_authority_and_records_original_and_reversal(self):
+        self.assertIn("async def _ca_perform_undo", ACTIONS)
+        self.assertIn("_ca_permission_reason(guild, actor, target, action, me=me)", ACTIONS)
+        self.assertIn("original[\"undone_at\"]", ACTIONS)
+        self.assertIn("undo_of", ACTIONS)
+        self.assertIn("target.remove_roles(", ACTIONS)
+        self.assertIn("target.timed_out_until", ACTIONS)
+        self.assertIn("Do not retry blindly", ACTIONS)
 
     def test_global_integration_and_admin_dashboard(self):
         main=(ROOT/"main.py").read_text(encoding="utf8")
