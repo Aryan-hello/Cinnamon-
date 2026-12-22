@@ -247,6 +247,10 @@ class ActionRecognitionTests(unittest.TestCase):
             "preview Hangry Games with Yapper role",
             requester_id=ACTOR, target_ids=[], role_names={"Yapper": role_id})
         self.assertEqual(preview_named, preview)
+        preview_named_question = parse_action(
+            "how many people can join from Yapper role",
+            requester_id=ACTOR, target_ids=[], role_names={"Yapper": role_id})
+        self.assertEqual(preview_named_question, preview)
 
         scheduled = parse_action(
             f"start Hangry Games with <@&{role_id}> in 10 minutes and give winner 2k",
