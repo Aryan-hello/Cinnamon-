@@ -483,8 +483,16 @@ async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, r
             )
             if result["status"] not in ("committed", "duplicate"):
                 return result.get("reason") or f"The Catnip reversal was {result['status']}."
+            undo_receipt_id = result.get("receipt_id", f"{gid}:{undo_source}")
+            undo_record = _ca_copy.deepcopy(_ca_receipts(gid).get(undo_receipt_id, {}))
+            if undo_record:
+                undo_record.update({
+                    "action": "actions.undo", "undo_of": original_receipt_id,
+                    "undo_receipt_id": undo_receipt_id, "original_action": action,
+                })
+                await _ca_record_moderation(gid, undo_receipt_id, undo_record)
             original["undone_at"] = _ca_time.time()
-            original["undo_receipt_id"] = result.get("receipt_id", f"{gid}:{undo_source}")
+            original["undo_receipt_id"] = undo_receipt_id
             saved = await _ca_record_moderation(gid, original_receipt_id, original)
             detail = (f"Reversed {original['actual']:,} Catnip for {target.display_name}. "
                       f"New balance: {result.get('after', economy_balance(gid, target.id)):,}.")
@@ -508,7 +516,7 @@ async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, r
             "approver_id": actor.id, "approver_name": str(actor),
             "target_id": target.id, "target_name": str(target),
             "action": "actions.undo", "undo_of": original_receipt_id,
-            "undo_receipt_id": undo_receipt_id,
+            "original_action": action, "undo_receipt_id": undo_receipt_id,
             "at": _ca_time.time(), "outcome": "executing", "source_id": str(request_id),
         }
         prepared = await _ca_record_moderation(gid, undo_receipt_id, undo_record, initial=True)
