@@ -79,6 +79,8 @@ class HangryGameBudgetTests(unittest.TestCase):
             "guild_id": 1, "channel_id": 77, "role_id": 88,
             "host_id": 10, "sponsor_id": 10, "catnip_prize": 2000,
             "run_at": 1800000000.0, "source_id": 99, "status": "scheduled",
+            "budget_reserved": False, "budget_week": None,
+            "budget_refunded": False, "recovery_notified": False,
         }
         decoded_again["scheduled_games"][77] = scheduled
         roundtrip = ns["_hg_decode"](ns["_hg_encode"](decoded_again))
