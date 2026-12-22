@@ -38,7 +38,9 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertEqual(parse_action("mute this member for 1 hour", requester_id=1,
                                       target_ids=[], reply_target_id=int(user_id)).seconds, 3600)
         self.assertEqual(parse(f"unmute <@{user_id}>").action, 'moderation.remove_timeout')
-        for text in (f"ban <@{user_id}>", f"mute <@{user_id}> for 1 hour and ban someone",
+        self.assertEqual(parse(f"ban <@{user_id}>").action, 'moderation.ban')
+        self.assertEqual(parse(f"kick <@{user_id}>").action, 'moderation.kick')
+        for text in (f"mute <@{user_id}> for 1 hour and ban someone",
                      "kick everyone", "mute this member", f"mute {user_id} for 1 hour"):
             with self.subTest(text=text), self.assertRaises(ActionValidationError):
                 parse(text)
