@@ -655,7 +655,6 @@ class _CABatchConfirm(discord.ui.View):
                             if item.action == "roles.add":
                                 role = guild.get_role(item.target_role_id)
                                 if (not role or role.is_default() or role.managed
-                                        or role.permissions.value == 0
                                         or role >= me.top_role
                                         or (actor.id != guild.owner_id and role >= actor.top_role)):
                                     raise ActionValidationError("That role is no longer assignable through confirmation.")
@@ -931,7 +930,12 @@ async def _ca_maybe_handle(message, clean_content):
                             allowed_mentions=discord.AllowedMentions.none())
         return True
     if isinstance(proposal, ActionBatch):
-        if all(not requires_confirmation(item) for item in proposals):
+        if all(not requires_confirmation(
+                item,
+                role_permissions=(message.guild.get_role(item.target_role_id).permissions.value
+                                  if item.action == "roles.add" and message.guild.get_role(item.target_role_id)
+                                  else 0))
+               for item in proposals):
             if len(_CA_RECENT_SOURCES) >= 10000:
                 _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
             _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
