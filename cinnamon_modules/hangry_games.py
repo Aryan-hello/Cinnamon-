@@ -746,6 +746,8 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                                           role: discord.Role) -> str:
         if not role or role.guild.id != message.guild.id or role.is_default() or role.managed:
             return "Choose a normal, assignable role from this server."
+        if not getattr(message.guild, "chunked", True):
+            return "The server member list is still loading, so I can't give a reliable participant count yet."
         players = [member for member in role.members if not member.bot]
         busy = self._busy(message.channel.id)
         names = ", ".join(member.display_name[:40] for member in players[:8])
@@ -766,6 +768,8 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
             return "You need Manage Messages, Moderate Members, or Administrator to schedule Hangry Games."
         if not role or role.guild.id != guild.id or role.is_default() or role.managed:
             return "Choose a normal, assignable role from this server."
+        if not getattr(guild, "chunked", True):
+            return "The server member list is still loading. Try again once Cinnamon has the full member list."
         if type(delay_seconds) is not int or not 60 <= delay_seconds <= 86400:
             return "Schedule Hangry Games between 1 minute and 24 hours ahead."
         if type(catnip_prize) is not int or not 0 <= catnip_prize <= 200000:
@@ -842,6 +846,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                     return
                 prize = int(record.get("catnip_prize", 0))
                 if (not role or role.is_default() or role.managed
+                        or not getattr(guild, "chunked", True)
                         or channel_id in self.active or channel_id in self.lobbies):
                     await channel.send("The scheduled Hangry Game was cancelled because its role or channel is no longer available, or another game is already running.")
                     self.scheduled_games.pop(channel_id, None)
@@ -972,6 +977,8 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
             return "You need Manage Messages, Moderate Members, or Administrator to start Hangry Games."
         if not role or role.guild.id != guild.id or role.is_default() or role.managed:
             return "Choose a normal, assignable role from this server."
+        if not getattr(guild, "chunked", True):
+            return "The server member list is still loading. Try again once Cinnamon has the full member list."
         if type(catnip_prize) is not int or not 0 <= catnip_prize <= 200000:
             return "The winner's prize must be between 0 and 200,000 Catnip."
         players = {member.id: member for member in role.members if not member.bot}
