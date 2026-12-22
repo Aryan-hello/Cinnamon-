@@ -518,6 +518,31 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(view.used)
 
 
+class CoreEventContextRouting(unittest.IsolatedAsyncioTestCase):
+    async def test_amount_followup_is_routed_only_with_requester_context(self):
+        source = (Path(__file__).resolve().parents[1]
+                  / "cinnamon_modules" / "core_events.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        node = next(item for item in tree.body
+                    if isinstance(item, ast.AsyncFunctionDef)
+                    and item.name == "_cinnamon_try_assistance")
+        calls = []
+        async def handler(message, text):
+            calls.append((message, text))
+            return True
+        ns = {
+            "_CA_CONTEXT": {(10, 20, ADMIN): {"status": "committed"}},
+            "_CA_PENDING": {}, "_ca_maybe_handle": handler,
+        }
+        exec(compile(ast.Module(body=[node], type_ignores=[]),
+                     "core_events.py", "exec"), ns)
+        message = SimpleNamespace(
+            guild=SimpleNamespace(id=10), channel=SimpleNamespace(id=20),
+            author=SimpleNamespace(id=ADMIN))
+        handled = await ns["_cinnamon_try_assistance"](message, "Actually make it 3k")
+        self.assertTrue(handled)
+        self.assertEqual(calls, [(message, "Actually make it 3k")])
+
 class ConversationalGroupContext(unittest.IsolatedAsyncioTestCase):
     async def test_role_group_grant_and_followup_apply_only_the_delta(self):
         ns = adapter_runtime()
