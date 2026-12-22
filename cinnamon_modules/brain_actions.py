@@ -55,6 +55,7 @@ class ActionSpec:
 ACTION_REGISTRY: Mapping[str, ActionSpec] = MappingProxyType({
     "economy.add_catnip": ActionSpec("administrator"),
     "economy.remove_catnip": ActionSpec("administrator"),
+    "economy.add_catnip_role": ActionSpec("administrator"),
     "moderation.timeout": ActionSpec("moderate_members"),
     "moderation.remove_timeout": ActionSpec("moderate_members"),
     "moderation.kick": ActionSpec("kick_members"),
@@ -130,7 +131,12 @@ def validate_proposal(proposal: ActionProposal) -> ActionProposal:
             or type(proposal.target_role_id) is not int):
         raise ActionValidationError("Action arguments must use whole numbers.",
                                     code="invalid_arguments")
-    if proposal.action.startswith("economy."):
+    if proposal.action == "economy.add_catnip_role":
+        if (not 1 <= proposal.amount <= MAX_CATNIP or proposal.seconds != 0
+                or not _positive_id(proposal.target_role_id)):
+            raise ActionValidationError("Choose one server role and a Catnip amount from 1–1,000,000.",
+                                        code="invalid_role_grant")
+    elif proposal.action.startswith("economy."):
         if not 1 <= proposal.amount <= MAX_CATNIP or proposal.seconds != 0 or proposal.target_role_id != 0:
             raise ActionValidationError("Chat adjustments must be 1–1,000,000 Catnip, with no duration or role.",
                                         code="invalid_amount")
@@ -444,6 +450,23 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     if re.match(r"^(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b)", clean, _FLAGS):
         raise ActionValidationError("I haven't scheduled a reminder. Use /cinnamon-reminder create.",
                                     code="unsupported_action")
+    role_grant = re.fullmatch(
+        rf"(?:add|give|grant|award)\s+(?:everyone|everybody|all(?:\s+members)?)\s+"
+        rf"(?:in|with)\s+(?P<role><@&[0-9]{{15,22}}>|.+?)\s+(?:role\s+)?"
+        rf"(?P<amount>{_QUANTITY})(?:\s*catnip)?[.!?]?", clean, _FLAGS)
+    if not role_grant:
+        role_grant = re.fullmatch(
+            rf"(?:add|give|grant|award)\s+(?P<amount>{_QUANTITY})\s+to\s+"
+            rf"(?:everyone|everybody|all(?:\s+members)?)\s+(?:in|with)\s+"
+            rf"(?P<role><@&[0-9]{{15,22}}>|.+?)(?:\s+role)?[.!?]?",
+            clean, _FLAGS)
+    if role_grant:
+        role_id = _resolve_role_id(role_grant["role"], role_ids=role_ids,
+                                   role_names=role_names or {})
+        amount = _number(role_grant["amount"], limit=MAX_CATNIP, label="Catnip amount")
+        return validate_proposal(ActionProposal(
+            "economy.add_catnip_role", requester_id, amount=amount,
+            target_role_id=role_id))
     history = re.fullmatch(
         r"(?:show|view|check)\s+(?:(?:my|the)\s+)?(?:recent\s+)?"
         r"(?:action|actions)(?:\s+history)?|(?:show|view|check)\s+"
