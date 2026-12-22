@@ -61,6 +61,10 @@ ACTION_REGISTRY: Mapping[str, ActionSpec] = MappingProxyType({
     "moderation.ban": ActionSpec("ban_members"),
     "roles.add": ActionSpec("manage_roles", confirmation_required=False),
     "hangry.role_game": ActionSpec("hangry_runner", confirmation_required=False),
+    "hangry.role_preview": ActionSpec("hangry_runner", confirmation_required=False),
+    "hangry.role_schedule": ActionSpec("hangry_runner", confirmation_required=False),
+    "hangry.cancel": ActionSpec("hangry_runner", confirmation_required=False),
+    "hangry.prize_set": ActionSpec("hangry_runner", confirmation_required=False),
     "actions.history": ActionSpec("moderator", confirmation_required=False),
     "actions.undo_last": ActionSpec("moderator"),
 })
@@ -142,11 +146,22 @@ def validate_proposal(proposal: ActionProposal) -> ActionProposal:
         if proposal.amount != 0 or proposal.seconds != 0 or not _positive_id(proposal.target_role_id):
             raise ActionValidationError("Choose one valid role and member.",
                                         code="invalid_role")
-    elif proposal.action == "hangry.role_game":
+    elif proposal.action in ("hangry.role_game", "hangry.role_preview"):
         if (not 0 <= proposal.amount <= 200000 or proposal.seconds != 0
                 or not _positive_id(proposal.target_role_id)):
             raise ActionValidationError("Choose one server role and a prize from 0–200,000 Catnip.",
                                         code="invalid_game")
+    elif proposal.action == "hangry.role_schedule":
+        if (not 0 <= proposal.amount <= 200000 or not 60 <= proposal.seconds <= 86400
+                or not _positive_id(proposal.target_role_id)):
+            raise ActionValidationError("Schedule Hangry Games 1 minute–24 hours ahead, with a prize up to 200,000 Catnip.",
+                                        code="invalid_schedule")
+    elif proposal.action == "hangry.prize_set":
+        if not 0 <= proposal.amount <= 200000 or proposal.seconds != 0 or proposal.target_role_id != 0:
+            raise ActionValidationError("Choose a winner prize from 0–200,000 Catnip.", code="invalid_prize")
+    elif proposal.action == "hangry.cancel":
+        if proposal.amount != 0 or proposal.seconds != 0 or proposal.target_role_id != 0:
+            raise ActionValidationError("Cancelling Hangry Games takes no extra arguments.", code="invalid_arguments")
     elif proposal.action in ("actions.history", "actions.undo_last"):
         if proposal.amount != 0 or proposal.seconds != 0 or proposal.target_role_id != 0:
             raise ActionValidationError("Action history requests take no extra arguments.",
@@ -165,7 +180,7 @@ def requires_confirmation(proposal: ActionProposal, *, role_permissions: int = 0
         return proposal.seconds >= 15 * 60
     if proposal.action == "roles.add":
         return int(role_permissions) != 0
-    if proposal.action in ("hangry.role_game", "actions.history"):
+    if proposal.action.startswith("hangry.") or proposal.action == "actions.history":
         return False
     if proposal.action in ("moderation.kick", "moderation.ban"):
         return True
@@ -257,6 +272,8 @@ _ACTION_LIKE = re.compile(
     r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
     r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
     r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b|"
+    r"(?:schedule|preview|cancel|set)\b[^\n]*\bhangry\s*games?\b|"
+    r"how\s+many\b[^\n]*\b(?:join|play)\b[^\n]*<@&[0-9]{15,22}>|"
     r"undo\b|reverse\b|revert\b|(?:show|view|check)\b[^\n]*\baction\s+history\b|(?:show|view|check)\b[^\n]*\brecent\s+actions\b)", _FLAGS)
 
 
@@ -438,6 +455,47 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
         clean, _FLAGS)
     if undo:
         return validate_proposal(ActionProposal("actions.undo_last", requester_id))
+    cancel_game = re.fullmatch(
+        r"cancel\s+(?:(?:the|my)\s+)?(?:current\s+)?hangry\s*games?(?:\s+game)?[.!?]?",
+        clean, _FLAGS)
+    if cancel_game:
+        return validate_proposal(ActionProposal("hangry.cancel", requester_id))
+    prize_set = re.fullmatch(
+        rf"(?:set|change)\s+(?:the\s+)?(?:current\s+)?hangry\s*games?\s+"
+        rf"(?:winner'?s\s+)?prize\s+(?:to|at)\s+(?P<prize>{_QUANTITY})"
+        rf"(?:\s*catnip)?[.!?]?", clean, _FLAGS)
+    if prize_set:
+        prize = _number(prize_set["prize"], limit=200000, label="Hangry Games prize")
+        return validate_proposal(ActionProposal("hangry.prize_set", requester_id, amount=prize))
+    preview = re.fullmatch(
+        r"(?:preview|check)\s+(?:(?:the\s+)?hangry\s*games?\s+)?"
+        r"(?:with|from)\s+(?P<role><@&[0-9]{15,22}>|.+?)[.!?]?"
+        r"|how\s+many\s+(?:people|members|players)\s+can\s+"
+        r"(?:join|play)\s+(?:from|with)\s+(?P<role2><@&[0-9]{15,22}>|.+?)[.!?]?",
+        clean, _FLAGS)
+    if preview:
+        role_id = _resolve_role_id(preview["role"] or preview["role2"],
+                                   role_ids=role_ids, role_names=role_names or {})
+        return validate_proposal(ActionProposal("hangry.role_preview", requester_id,
+                                                target_role_id=role_id))
+    scheduled = re.fullmatch(
+        rf"(?:schedule|start)\s+(?:(?:a|the)\s+)?hangry\s*games?\s+with\s+"
+        rf"(?P<role><@&[0-9]{{15,22}}>|.+?)\s+(?:in|after)\s+"
+        rf"(?P<quantity>[0-9]+)\s*(?P<unit>{_UNIT})"
+        rf"(?:\s+(?:and\s+)?give\s+(?:the\s+)?winner\s+"
+        rf"(?P<prize>{_QUANTITY})(?:\s*catnip)?)?[.!?]?", clean, _FLAGS)
+    if scheduled:
+        role_id = _resolve_role_id(scheduled["role"], role_ids=role_ids,
+                                   role_names=role_names or {})
+        quantity = int(scheduled["quantity"])
+        unit = scheduled["unit"].lower()
+        delay = quantity * (1 if unit.startswith("s") else 60 if unit.startswith("m")
+                            else 3600 if unit.startswith("h") else 86400)
+        prize = (_number(scheduled["prize"], limit=200000, label="Hangry Games prize")
+                 if scheduled["prize"] else 0)
+        return validate_proposal(ActionProposal("hangry.role_schedule", requester_id,
+                                                amount=prize, seconds=delay,
+                                                target_role_id=role_id))
     game = re.fullmatch(
         rf"start\s+(?:(?:a|the)\s+)?hangry\s*games?\s+with\s+"
         rf"(?P<role><@&[0-9]{{15,22}}>|.+?)"
