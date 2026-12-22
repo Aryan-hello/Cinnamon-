@@ -548,6 +548,17 @@ class ConversationalGroupContext(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["economy_balances"][(10, ADMIN)], 3100)
         self.assertEqual(ns["economy_balances"][(10, TARGET)], 3100)
 
+        undo_message = Message(guild, mid=99)
+        undo_message.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](undo_message, "undo my last action"))
+        undo_view = undo_message.replies[0][1]["view"]
+        self.assertEqual(len(undo_view.receipt_ids), 4)
+        await undo_view.confirm(interaction(ns), SimpleNamespace(label="Confirm group undo"))
+        self.assertEqual(ns["economy_balances"][(10, ADMIN)], 100)
+        self.assertEqual(ns["economy_balances"][(10, TARGET)], 100)
+        self.assertNotIn(key, ns["_CA_CONTEXT"])
+        self.assertEqual(undo_view.state, "completed")
+
     async def test_role_group_grants_refuse_more_than_twenty_members(self):
         ns = adapter_runtime()
         await storage(ns)
