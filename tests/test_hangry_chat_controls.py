@@ -120,7 +120,7 @@ def load_hangry_controls():
                if isinstance(node, ast.ClassDef) and node.name == "HangryGamesCog")
     keep = {
         "_busy", "preview_role_game_from_chat", "schedule_role_game_from_chat",
-        "_run_scheduled_game", "cancel_from_chat", "set_lobby_prize_from_chat", "on_ready",
+        "_run_scheduled_game", "cancel_from_chat", "set_lobby_prize_from_chat", "on_ready",\n        "_reserve_scheduled_budget", "_refund_scheduled_budget",
     }
     methods = [node for node in cog.body
                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -158,6 +158,8 @@ class HangryChatControlTests(unittest.IsolatedAsyncioTestCase):
         self.cog.schedule_lock = asyncio.Lock()
         self.cog.saves = 0
         self.cog.logs = []
+        self.cog.budget_lock = asyncio.Lock()
+        self.cog.budget_records = {}
         self.cog.reserved = []
         self.cog.refunds = []
         self.cog.launches = []
@@ -174,7 +176,7 @@ class HangryChatControlTests(unittest.IsolatedAsyncioTestCase):
         def budget_limit(member):
             return None if member.guild_permissions.administrator else 0
         def budget_record(gid, uid):
-            return {"week": "2026-W51", "spent": 0}
+            return self.cog.budget_records.setdefault((gid, uid), {"week": "2026-W51", "spent": 0})
         async def launch(channel, players, host, prize, winner_role, *, catnip_prize=0, sponsor=None):
             self.cog.launches.append((channel.id, sorted(players), host.id, catnip_prize, sponsor.id))
             self.cog.active[channel.id] = FakeTask()
@@ -253,7 +255,7 @@ class HangryChatControlTests(unittest.IsolatedAsyncioTestCase):
         self.cog.scheduled_tasks[self.channel.id] = asyncio.current_task()
         await self.cog._run_scheduled_game(self.channel.id)
         self.assertNotIn(self.channel.id, self.cog.scheduled_games)
-        self.assertEqual(self.cog.reserved, [(self.guild.id, self.actor.id, 2000)])
+        self.assertEqual(self.cog.budget_records[(self.guild.id, self.actor.id)]["spent"], 2000)
         self.assertEqual(len(self.cog.launches), 1)
         self.assertIn(self.channel.id, self.cog.active)
         self.assertNotIn(self.channel.id, self.cog.scheduled_tasks)
@@ -288,6 +290,23 @@ class HangryChatControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.cancelled)
         self.assertNotIn(self.channel.id, self.cog.scheduled_games)
         self.assertEqual(self.cog.saves, 1)
+
+    async def test_cancel_refunds_a_persisted_schedule_reservation_once(self):
+        self.cog.budget_records[(self.guild.id, self.actor.id)] = {
+            "week": "2026-W51", "spent": 2000,
+        }
+        self.cog.scheduled_games[self.channel.id] = {
+            "guild_id": self.guild.id, "channel_id": self.channel.id,
+            "role_id": self.role.id, "host_id": self.actor.id,
+            "sponsor_id": self.actor.id, "catnip_prize": 2000,
+            "budget_reserved": True, "budget_week": "2026-W51",
+            "run_at": time.time() + 600, "source_id": self.message.id,
+            "status": "launching",
+        }
+        result = await self.cog.cancel_from_chat(self.message)
+        self.assertIn("reserved Catnip budget was refunded", result)
+        self.assertEqual(self.cog.budget_records[(self.guild.id, self.actor.id)]["spent"], 0)
+        self.assertNotIn(self.channel.id, self.cog.scheduled_games)
 
     async def test_set_prize_changes_only_an_open_lobby(self):
         class LobbyMessage:
