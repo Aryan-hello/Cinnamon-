@@ -142,6 +142,20 @@ def validate_proposal(proposal: ActionProposal) -> ActionProposal:
     return proposal
 
 
+def requires_confirmation(proposal: ActionProposal, *, role_permissions: int = 0) -> bool:
+    """Policy thresholds: low-risk changes are direct; destructive actions always confirm."""
+    validate_proposal(proposal)
+    if proposal.action.startswith("economy."):
+        return proposal.amount >= 5000
+    if proposal.action == "moderation.timeout":
+        return proposal.seconds >= 15 * 60
+    if proposal.action == "roles.add":
+        return int(role_permissions) != 0
+    if proposal.action in ("moderation.kick", "moderation.ban"):
+        return True
+    return True
+
+
 _FLAGS = re.IGNORECASE | re.ASCII
 _MENTION = r"<@!?[0-9]{15,22}>"
 _RELATIVE = r"(?:this|that)\s+(?:member|user|person)"
