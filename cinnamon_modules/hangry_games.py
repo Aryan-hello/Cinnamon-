@@ -993,6 +993,20 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
     @app_commands.guild_only()
     async def cancel(self, interaction: discord.Interaction):
         if not _hangry_runner_allowed(interaction): return await cinnamon_send(interaction,"Only a Hangry Games Runner can cancel a game.",ephemeral=True)
+        async with self.schedule_lock:
+            scheduled = self.scheduled_games.pop(interaction.channel.id, None)
+            if scheduled:
+                scheduled_task = self.scheduled_tasks.get(interaction.channel.id)
+                if scheduled_task and not scheduled_task.done():
+                    scheduled_task.cancel()
+                await self._save()
+        if scheduled:
+            await self._log(interaction.guild.id, title="🚫 Scheduled Hangry Games cancelled",
+                            color=discord.Color.red(),
+                            fields=[("Channel", interaction.channel.mention),
+                                    ("Cancelled by", f"{interaction.user} ({interaction.user.id})"),
+                                    ("Scheduled source ID", str(scheduled.get("source_id")))])
+            return await cinnamon_send(interaction, "🐾 The scheduled Hangry Game was cancelled. No Catnip budget was charged.")
         task = self.active.pop(interaction.channel.id, None)
         if task:
             task.cancel()
