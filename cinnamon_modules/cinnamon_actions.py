@@ -633,10 +633,15 @@ class _CABatchConfirm(discord.ui.View):
                             ])
                     else:
                         receipt = f"{self.gid}:chat:{self.source_id}:batch:{index}:{target.id}"
+                        batch_role = guild.get_role(item.target_role_id) if item.action == "roles.add" else None
                         record = {"guild_id": self.gid, "requester_id": actor.id,
-                                  "target_id": target.id, "action": item.action,
-                                  "seconds": item.seconds, "at": _ca_time.time(),
-                                  "outcome": "executing", "source_id": str(self.source_id)}
+                                  "requester_name": str(actor), "approver_id": actor.id,
+                                  "approver_name": str(actor), "target_id": target.id,
+                                  "target_name": str(target), "target_role_id": item.target_role_id,
+                                  "target_role_name": batch_role.name if batch_role else "",
+                                  "action": item.action, "seconds": item.seconds,
+                                  "at": _ca_time.time(), "outcome": "executing",
+                                  "source_id": str(self.source_id)}
                         saved = await _ca_record_moderation(self.gid, receipt, record, initial=True)
                         if not saved or saved.status != "committed":
                             results.append(f"{index}. {target.display_name}: receipt unavailable; not attempted.")
@@ -647,6 +652,12 @@ class _CABatchConfirm(discord.ui.View):
                         target = await _ca_fresh_member(guild, item.target_user_id)
                         me = await _ca_fresh_member(guild, guild.me.id)
                         problem = _ca_permission_reason(guild, actor, target, item.action, me=me)
+                        if item.action == "roles.add":
+                            batch_role = guild.get_role(item.target_role_id)
+                            if (not batch_role or batch_role.is_default() or batch_role.managed
+                                    or batch_role >= me.top_role
+                                    or (actor.id != guild.owner_id and batch_role >= actor.top_role)):
+                                problem = "The selected role is no longer assignable at the current hierarchy."
                         if problem:
                             await _ca_record_moderation(self.gid, receipt, dict(record, outcome="refused"))
                             results.append(f"{index}. {target.display_name}: BLOCKED — {problem}")
