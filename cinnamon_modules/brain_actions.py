@@ -256,29 +256,57 @@ def _target(text: str, *, requester_id: int, target_ids: Sequence[int],
 
 
 def _normalize_action_word(text: str) -> str:
-    """Correct only a near-match action verb; never rewrite targets or amounts."""
+    """Normalize a small, explicit verb vocabulary; fuzzy-match only the first verb.
+
+    Targets, role names, amounts, durations, and the rest of the sentence are
+    never rewritten. A typo can select a parser branch, but cannot bypass typed
+    validation or Discord-side authorization checks.
+    """
     clean = _wake_text(text)
     if not clean:
         return clean
+
+    # Multi-word aliases must be checked before reading the first token.
+    for phrase, canonical in (
+        (r"^take\s+away\b", "remove"),
+        (r"^kick\s+out\b", "kick"),
+        (r"^time\s+out\b", "timeout"),
+    ):
+        changed = re.sub(phrase, canonical, clean, count=1, flags=_FLAGS)
+        if changed != clean:
+            clean = changed
+            break
+
     match = re.match(r"^([a-z]+)(?=\s|$)", clean, _FLAGS)
     if not match:
         return clean
     word = match.group(1).lower()
-    aliases = {"give": "give", "assign": "assign", "timeout": "timeout",
-               "time": "time", "unmute": "unmute", "untimeout": "untimeout", "remove": "remove",
-               "take": "take", "kick": "kick", "ban": "ban", "add": "add",
-               "mute": "mute"}
-    if word in aliases:
-        return clean
-    choices = ("add", "give", "remove", "take", "mute", "timeout",
-               "unmute", "kick", "ban", "assign")
-    close = get_close_matches(word, choices, n=2, cutoff=0.72)
-    if close and (len(close) == 1 or
-                  SequenceMatcher(None, word, close[0]).ratio()
-                  - SequenceMatcher(None, word, close[1]).ratio() >= 0.12):
-        return close[0] + clean[match.end():]
-    return clean
+    aliases = {
+        "give": "give", "assign": "assign", "timeout": "timeout",
+        "unmute": "unmute", "untimeout": "untimeout", "remove": "remove",
+        "take": "take", "kick": "kick", "ban": "ban", "add": "add",
+        "mute": "mute",
+        # Economy wording.
+        "grant": "add", "award": "add", "credit": "add", "deposit": "add",
+        "deduct": "remove", "subtract": "remove", "withdraw": "remove",
+        # Moderation wording.
+        "silence": "mute", "shush": "mute",
+        "unsilence": "unmute", "expel": "kick", "banish": "ban",
+    }
+    canonical = aliases.get(word)
+    if canonical:
+        return canonical + clean[match.end():]
 
+    choices = ("add", "give", "remove", "take", "mute", "timeout",
+               "unmute", "untimeout", "kick", "ban", "assign")
+    close = get_close_matches(word, choices, n=2, cutoff=0.72)
+    if close:
+        best_score = SequenceMatcher(None, word, close[0]).ratio()
+        runner_up = (SequenceMatcher(None, word, close[1]).ratio()
+                     if len(close) > 1 else 0.0)
+        if best_score >= 0.72 and best_score - runner_up >= 0.12:
+            return close[0] + clean[match.end():]
+    return clean
 
 def looks_like_action(text: str) -> bool:
     """Cheap deterministic prefilter so help/chat routing is not intercepted."""
