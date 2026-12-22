@@ -13,8 +13,8 @@ import time as _ca_time
 
 from cinnamon_modules.brain_actions import (
     ActionProposal, ActionBatch, ActionValidationError, parse_action, validate_proposal,
-    requires_confirmation, MAX_CATNIP, CONFIRM_SECONDS, SOURCE_MAX_AGE_SECONDS,
-    RECEIPT_RETENTION_SECONDS,
+    requires_confirmation, action_risk_level, requires_strong_confirmation,
+    MAX_CATNIP, CONFIRM_SECONDS, SOURCE_MAX_AGE_SECONDS, RECEIPT_RETENTION_SECONDS,
 )
 from cinnamon_modules.brain_storage import (
     CommitResult as _CACommitResult,
@@ -298,6 +298,24 @@ async def _ca_refresh_roles(guild):
     guild._roles = {role.id: role for role in roles}
 
 
+def _ca_action_impact(action, seconds=0, amount=0, role_name=""):
+    if action == "economy.add_catnip":
+        return f"Adds {amount:,} Catnip to the member's balance."
+    if action == "economy.remove_catnip":
+        return f"Removes {amount:,} Catnip from the member's balance."
+    if action == "moderation.timeout":
+        return f"Prevents the member from sending messages for {seconds:,} seconds."
+    if action == "moderation.remove_timeout":
+        return "Removes the member's current timeout."
+    if action == "roles.add":
+        return f"Assigns the **{role_name or 'selected'}** role to the member."
+    if action == "moderation.kick":
+        return "Removes the member from this server. They may be able to rejoin."
+    if action == "moderation.ban":
+        return "Bans the member from this server. Rejoining requires an unban."
+    return "No action details are available."
+
+
 def _ca_action_label(action, seconds=0, amount=0, role_name=""):
     if action in ("timeout", "moderation.timeout"):
         return f"Time out for {seconds} seconds"
@@ -373,6 +391,10 @@ class _CAConfirm(discord.ui.View):
         self.target_role_id = target_role_id
         self.source_id, self.channel_id = source_id, channel_id
         self.balance_before = balance_before
+        proposal = ActionProposal(action, target_id, amount=amount,
+                                  seconds=seconds, target_role_id=target_role_id)
+        self.strong_confirmation = requires_strong_confirmation(proposal)
+        self.armed = False
         self.used = False
         self.state = "pending"
         self.expires_at = _ca_time.monotonic() + CONFIRM_SECONDS
@@ -415,6 +437,16 @@ class _CAConfirm(discord.ui.View):
             if _ca_time.monotonic() >= self.expires_at:
                 self._finish("expired")
                 return await interaction.response.send_message("Confirmation expired. Request it again.", ephemeral=True)
+            if self.strong_confirmation and not self.armed:
+                self.armed = True
+                button.label = "Confirm again"
+                await interaction.response.edit_message(
+                    content=("⚠️ **High-impact action.** Review the preview above. "
+                             "Press **Confirm again** within the original 60-second window to execute, "
+                             "or cancel. No action has been taken yet."),
+                    view=self,
+                )
+                return
             await interaction.response.defer(ephemeral=True)
             guild = interaction.guild
             try:
@@ -567,6 +599,8 @@ class _CABatchConfirm(discord.ui.View):
         super().__init__(timeout=CONFIRM_SECONDS)
         self.gid, self.requester_id = gid, requester_id
         self.proposals, self.source_id, self.channel_id = tuple(proposals), source_id, channel_id
+        self.strong_confirmation = requires_strong_confirmation(self.proposals)
+        self.armed = False
         self.used = False
         self.state = "pending"
         self.expires_at = _ca_time.monotonic() + CONFIRM_SECONDS
@@ -586,7 +620,20 @@ class _CABatchConfirm(discord.ui.View):
         async with self.lock:
             if self.used or _ca_time.monotonic() >= self.expires_at:
                 self.used = True
+                self.state = "expired"
+                if _CA_PENDING.get((self.gid, self.requester_id)) is self:
+                    _CA_PENDING.pop((self.gid, self.requester_id), None)
                 return await interaction.response.send_message("This batch expired or was already handled.", ephemeral=True)
+            if self.strong_confirmation and not self.armed:
+                self.armed = True
+                button.label = "Confirm again"
+                await interaction.response.edit_message(
+                    content=("⚠️ **High-impact batch.** Review every listed target and amount. "
+                             "Press **Confirm again** within the original 60-second window to execute, "
+                             "or cancel. No actions have been taken yet."),
+                    view=self,
+                )
+                return
             self.used = True
             self.state = "executing"
             await interaction.response.defer(ephemeral=True)
@@ -951,12 +998,15 @@ async def _ca_maybe_handle(message, clean_content):
                             allowed_mentions=discord.AllowedMentions.none())
         return True
     if isinstance(proposal, ActionBatch):
-        if all(not requires_confirmation(
-                item,
-                role_permissions=(message.guild.get_role(item.target_role_id).permissions.value
-                                  if item.action == "roles.add" and message.guild.get_role(item.target_role_id)
-                                  else 0))
-               for item in proposals):
+        batch_role_permissions = {
+            item.target_role_id: role.permissions.value
+            for item in proposals
+            if item.action == "roles.add"
+            for role in [message.guild.get_role(item.target_role_id)]
+            if role is not None
+        }
+        batch_risk = action_risk_level(proposals, role_permissions=batch_role_permissions)
+        if batch_risk == "low":
             if len(_CA_RECENT_SOURCES) >= 10000:
                 _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
             _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
@@ -975,13 +1025,24 @@ async def _ca_maybe_handle(message, clean_content):
             return True
         view = _CABatchConfirm(gid, message.author.id, proposals, source_id=message.id,
                                channel_id=message.channel.id)
-        summary = "\n".join(
+        summary = "\\n".join(
             f"• {_ca_action_label(item.action, item.seconds, item.amount, message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' and message.guild.get_role(item.target_role_id) else '')} — <@{item.target_user_id}>"
             for item in proposals)
-        card = discord.Embed(title="🐈 Cinnamon · Confirm all actions",
-            description=f"{summary}\n\n**All actions are listed above.** Nothing happens until you confirm.",
+        total_catnip = sum(item.amount for item in proposals
+                           if item.action == "economy.add_catnip")
+        card = discord.Embed(title="🐈 Cinnamon · Review all requested actions",
+            description=(f"{summary}\\n\\n**Nothing happens until approval.** "
+                         "Each item will be checked again immediately before execution."),
             color=0xD97732)
-        card.set_footer(text="One confirmation for the complete batch · expires in 60 seconds")
+        card.add_field(name="Actions", value=str(len(proposals)), inline=True)
+        card.add_field(name="Affected members", value=str(len({item.target_user_id for item in proposals})), inline=True)
+        if total_catnip:
+            card.add_field(name="Total Catnip", value=f"{total_catnip:,}", inline=True)
+        card.add_field(name="Risk level", value=batch_risk.upper(), inline=True)
+        card.add_field(name="Approval window", value="60 seconds · requester only", inline=True)
+        if requires_strong_confirmation(proposals):
+            card.add_field(name="Extra safeguard", value="Two separate confirmation clicks are required.", inline=False)
+        card.set_footer(text="Expired, cancelled, or restarted confirmations do not execute.")
         view.message = await message.reply(embed=card, view=view, mention_author=False,
                                           allowed_mentions=discord.AllowedMentions.none())
         _CA_PENDING[key] = view
@@ -1017,11 +1078,21 @@ async def _ca_maybe_handle(message, clean_content):
     _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
     label = _ca_action_label(proposal.action, proposal.seconds, proposal.amount,
                               role.name if role else "")
-    card = discord.Embed(title="🐈 Cinnamon · Confirm this magnificent responsibility",
-        description=f"**Action:** {label}\n**Target:** {target.display_name} ({target.id})\n"
-                    f"**Requester:** {message.author.display_name} ({message.author.id})\n\n"
-                    "No action happens until the original requester confirms.", color=0xD97732)
-    card.set_footer(text="Expires after 60 seconds or restart · Permissions checked again on click")
+    risk = action_risk_level(
+        proposal,
+        role_permissions={role.id: role.permissions.value} if role else None,
+    )
+    card = discord.Embed(title="🐈 Cinnamon · Review requested action",
+        description=f"**Action:** {label}\\n**Target:** {target.display_name} ({target.id})\\n"
+                    f"**Requester:** {message.author.display_name} ({message.author.id})\\n\\n"
+                    "Nothing happens until the original requester approves.", color=0xD97732)
+    card.add_field(name="Impact", value=_ca_action_impact(
+        proposal.action, proposal.seconds, proposal.amount, role.name if role else ""), inline=False)
+    card.add_field(name="Risk level", value=risk.upper(), inline=True)
+    card.add_field(name="Approval window", value="60 seconds · requester only", inline=True)
+    if requires_strong_confirmation(proposal):
+        card.add_field(name="Extra safeguard", value="Two separate confirmation clicks are required.", inline=False)
+    card.set_footer(text="Permissions and role hierarchy are refreshed before execution · expiry or restart cancels")
     try:
         view.message = await message.reply(embed=card, view=view, mention_author=False,
                                             allowed_mentions=discord.AllowedMentions.none())
