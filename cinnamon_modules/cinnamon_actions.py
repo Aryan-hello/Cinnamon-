@@ -1036,13 +1036,13 @@ async def _ca_maybe_handle(message, clean_content):
             return True
         view = _CABatchConfirm(gid, message.author.id, proposals, source_id=message.id,
                                channel_id=message.channel.id)
-        summary = "\\n".join(
+        summary = "\n".join(
             f"• {_ca_action_label(item.action, item.seconds, item.amount, message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' and message.guild.get_role(item.target_role_id) else '')} — <@{item.target_user_id}>"
             for item in proposals)
         total_catnip = sum(item.amount for item in proposals
                            if item.action == "economy.add_catnip")
         card = discord.Embed(title="🐈 Cinnamon · Review all requested actions",
-            description=(f"{summary}\\n\\n**Nothing happens until approval.** "
+            description=(f"{summary}\n\n**Nothing happens until approval.** "
                          "Each item will be checked again immediately before execution."),
             color=0xD97732)
         card.add_field(name="Actions", value=str(len(proposals)), inline=True)
@@ -1094,8 +1094,8 @@ async def _ca_maybe_handle(message, clean_content):
         role_permissions={role.id: role.permissions.value} if role else None,
     )
     card = discord.Embed(title="🐈 Cinnamon · Review requested action",
-        description=f"**Action:** {label}\\n**Target:** {target.display_name} ({target.id})\\n"
-                    f"**Requester:** {message.author.display_name} ({message.author.id})\\n\\n"
+        description=f"**Action:** {label}\n**Target:** {target.display_name} ({target.id})\n"
+                    f"**Requester:** {message.author.display_name} ({message.author.id})\n\n"
                     "Nothing happens until the original requester approves.", color=0xD97732)
     card.add_field(name="Impact", value=_ca_action_impact(
         proposal.action, proposal.seconds, proposal.amount, role.name if role else ""), inline=False)
