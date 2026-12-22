@@ -25,6 +25,7 @@ _CA_LOCKS = {}  # existing consent-based prank locks
 _CA_PENDING = {}  # (guild, requester) -> confirmation; deliberately expires on restart
 _CA_RECENT_SOURCES = {}  # bounded, short-lived rejection/confirmation deduplication
 _CA_PENDING_ADJUSTMENT = None  # a single uncertain writer, protected by bd_store.lock
+_CA_UNDO_LOCKS = {}  # serialize reversals per original receipt
 _CA_IN_FLIGHT = 0
 
 
@@ -389,12 +390,16 @@ def _ca_recent_records(records, limit=10):
 
 
 def _ca_latest_member_action(records, requester_id):
-    for receipt_id, record in _ca_recent_records(records, limit=25):
-        if (record.get("requester_id") == requester_id
-                and record.get("outcome") == "committed"
-                and not str(record.get("action", "")).startswith("actions.")):
-            return receipt_id, record
-    return None, None
+    eligible = [
+        (str(receipt_id), record)
+        for receipt_id, record in records.items()
+        if isinstance(record, dict)
+        and record.get("requester_id") == requester_id
+        and record.get("outcome") == "committed"
+        and not str(record.get("action", "")).startswith("actions.")
+        and type(record.get("at")) in (int, float)
+    ]
+    return max(eligible, key=lambda item: float(item[1].get("at", 0))) if eligible else (None, None)
 
 
 def _ca_undo_reason(record):
@@ -415,6 +420,144 @@ def _ca_undo_reason(record):
 def _ca_history_records(gid, limit=10):
     _ca_prune_receipts(gid)
     return _ca_recent_records(_ca_receipts(gid), limit=limit)
+
+
+
+async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, request_id):
+    """Reverse one eligible receipt once, with fresh authority and durable intent."""
+    lock = _CA_UNDO_LOCKS.setdefault((gid, original_receipt_id), _ca_asyncio.Lock())
+    async with lock:
+        _ca_store_hook()
+        async with bd_store.lock:
+            await bd_store.ensure_ready_locked()
+        if not _ca_storage_ready():
+            return "Durable storage is unavailable. No reversal was attempted."
+
+        original = _ca_copy.deepcopy(_ca_receipts(gid).get(original_receipt_id))
+        if not original or original.get("requester_id") != requester_id:
+            return "I couldn't verify that this is your original action."
+        reason = _ca_undo_reason(original)
+        if reason:
+            return reason
+        guild = bot.get_guild(gid)
+        if not guild:
+            return "This server is no longer available."
+        try:
+            await _ca_refresh_roles(guild)
+            actor = await _ca_fresh_member(guild, requester_id)
+            target = await _ca_fresh_member(guild, int(original.get("target_id", 0)))
+            me = await _ca_fresh_member(guild, guild.me.id)
+            channel = await guild.fetch_channel(channel_id)
+        except (discord.HTTPException, AttributeError, TypeError, ValueError):
+            return "I couldn't refresh the server state. No reversal was attempted."
+
+        action = original.get("action")
+        problem = _ca_permission_reason(guild, actor, target, action, me=me)
+        permissions = channel.permissions_for(me)
+        if (not _ca_settings(gid).get("enabled", False)
+                or channel_id in disabled_channels[gid]
+                or not permissions.view_channel or not permissions.send_messages):
+            problem = "Conversational actions or this channel are no longer available."
+        if problem:
+            return "⛔ " + problem
+
+        if action.startswith("economy."):
+            undo_source = f"undo:{original_receipt_id}"
+            result = await _ca_adjust_catnip(
+                gid, actor.id, target.id, int(original["actual"]),
+                action == "economy.remove_catnip", undo_source,
+                conversational=True, channel_id=channel_id,
+            )
+            if result["status"] not in ("committed", "duplicate"):
+                return result.get("reason") or f"The Catnip reversal was {result['status']}."
+            original["undone_at"] = _ca_time.time()
+            original["undo_receipt_id"] = result.get("receipt_id", f"{gid}:{undo_source}")
+            saved = await _ca_record_moderation(gid, original_receipt_id, original)
+            detail = (f"Reversed {original['actual']:,} Catnip for {target.display_name}. "
+                      f"New balance: {result.get('after', economy_balance(gid, target.id)):,}.")
+            if not saved or saved.status != "committed":
+                detail += " The reversal happened, but its original-history marker needs storage reconciliation."
+            await send_log(gid, title="Cinnamon action reversed", category="economy", fields=[
+                ("Requested by", f"{actor} ({actor.id})"),
+                ("Target", f"{target} ({target.id})"),
+                ("Original action", action), ("Amount", f"{original['actual']:,} Catnip"),
+                ("Original receipt", original_receipt_id),
+                ("Undo receipt", str(original.get("undo_receipt_id", ""))),
+            ])
+            return detail
+
+        undo_receipt_id = f"{gid}:undo:{original_receipt_id}:{request_id}"
+        existing = _ca_receipts(gid).get(undo_receipt_id)
+        if existing:
+            return "This reversal request already has a receipt. Check the action history before retrying."
+        undo_record = {
+            "guild_id": gid, "requester_id": actor.id, "requester_name": str(actor),
+            "approver_id": actor.id, "approver_name": str(actor),
+            "target_id": target.id, "target_name": str(target),
+            "action": "actions.undo", "undo_of": original_receipt_id,
+            "at": _ca_time.time(), "outcome": "executing", "source_id": str(request_id),
+        }
+        prepared = await _ca_record_moderation(gid, undo_receipt_id, undo_record, initial=True)
+        if not prepared or prepared.status != "committed":
+            return "I couldn't durably record the reversal. No Discord change was attempted."
+
+        outcome, detail = "refused", "The original action could not be safely reversed."
+        try:
+            await _ca_refresh_roles(guild)
+            actor = await _ca_fresh_member(guild, requester_id)
+            target = await _ca_fresh_member(guild, int(original["target_id"]))
+            me = await _ca_fresh_member(guild, guild.me.id)
+            problem = _ca_permission_reason(guild, actor, target, action, me=me)
+            if not _ca_settings(gid).get("enabled", False):
+                problem = "Conversational actions were switched off."
+            if problem:
+                detail = problem
+            elif action == "roles.add":
+                role = guild.get_role(int(original["target_role_id"]))
+                if (not role or role.is_default() or role.managed
+                        or role >= me.top_role
+                        or (actor.id != guild.owner_id and role >= actor.top_role)):
+                    detail = "The original role is no longer below the current role hierarchy."
+                elif role not in target.roles:
+                    detail = "The member no longer has that role; no change was needed."
+                else:
+                    await target.remove_roles(
+                        role, reason=f"Cinnamon undo; requester {actor.id}; receipt {undo_receipt_id}")
+                    outcome = "committed"
+                    detail = f"Removed **{role.name}** from {target.display_name}."
+            elif action == "moderation.timeout":
+                expected = _ca_datetime.datetime.fromisoformat(original["timeout_until"])
+                actual = target.timed_out_until
+                if not actual or abs((actual - expected).total_seconds()) > 2:
+                    detail = "The member's current timeout no longer matches the timeout Cinnamon created."
+                else:
+                    await target.timeout(
+                        None, reason=f"Cinnamon undo; requester {actor.id}; receipt {undo_receipt_id}")
+                    outcome = "committed"
+                    detail = f"Removed the timeout originally set on {target.display_name}."
+        except discord.Forbidden:
+            outcome, detail = "failed", "Discord refused the reversal. Check permissions and role hierarchy."
+        except (discord.HTTPException, _ca_asyncio.TimeoutError, OSError):
+            outcome, detail = "uncertain", "The reversal result is uncertain. Check the audit log; do not retry blindly."
+
+        undo_record = dict(undo_record, outcome=outcome)
+        undo_saved = await _ca_record_moderation(gid, undo_receipt_id, undo_record)
+        if outcome == "committed":
+            original["undone_at"] = _ca_time.time()
+            original["undo_receipt_id"] = undo_receipt_id
+            original_saved = await _ca_record_moderation(gid, original_receipt_id, original)
+            if not original_saved or original_saved.status != "committed":
+                detail += " The reversal happened, but the original-history marker needs reconciliation."
+        if not undo_saved or undo_saved.status != "committed":
+            detail += " The reversal receipt needs storage reconciliation."
+        await send_log(gid, title="Cinnamon action reversal", category=(
+            "roles" if action == "roles.add" else "moderation"), fields=[
+                ("Requested by", f"{actor} ({actor.id})"),
+                ("Target", f"{target} ({target.id})"),
+                ("Original action", action), ("Outcome", outcome),
+                ("Original receipt", original_receipt_id), ("Undo receipt", undo_receipt_id),
+            ])
+        return detail
 
 
 
