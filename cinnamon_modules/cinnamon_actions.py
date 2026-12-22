@@ -54,13 +54,16 @@ def _ca_finalize_context(context_update, gid, source_id, proposals):
     if not context_update:
         return
     committed = True
+    receipt_ids = []
     for index, item in enumerate(proposals, 1):
         receipt_id = f"{gid}:chat:{source_id}:batch:{index}:{item.target_user_id}"
+        receipt_ids.append(receipt_id)
         record = _ca_receipts(gid).get(receipt_id)
         if not record or record.get("outcome") != "committed":
             committed = False
             break
     payload = dict(context_update)
+    payload["receipt_ids"] = list(payload.get("receipt_ids", ())) + receipt_ids
     key = tuple(payload.pop("key"))
     payload["status"] = "committed" if committed else "partial"
     payload["source_id"] = source_id
