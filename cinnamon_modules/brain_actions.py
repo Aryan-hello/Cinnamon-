@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import math
 import re
+from difflib import SequenceMatcher, get_close_matches
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
@@ -37,6 +38,7 @@ class ActionProposal:
     target_user_id: int
     amount: int = 0
     seconds: int = 0
+    target_role_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,10 @@ ACTION_REGISTRY: Mapping[str, ActionSpec] = MappingProxyType({
     "economy.add_catnip": ActionSpec("administrator"),
     "economy.remove_catnip": ActionSpec("administrator"),
     "moderation.timeout": ActionSpec("moderate_members"),
-    "moderation.remove_timeout": ActionSpec("moderate_members"),
+    "moderation.remove_timeout": ActionSpec("moderate_members", confirmation_required=False),
+    "moderation.kick": ActionSpec("kick_members"),
+    "moderation.ban": ActionSpec("ban_members"),
+    "roles.add": ActionSpec("manage_roles", confirmation_required=False),
 })
 
 
@@ -104,7 +109,7 @@ def validate_request(request: TrustedRequest, *, now: float) -> TrustedRequest:
 
 
 def validate_proposal(proposal: ActionProposal) -> ActionProposal:
-    """Validate the entire closed shape, independently of how it was proposed."""
+    """Validate the closed, typed action shape before any Discord side effect."""
     if type(proposal) is not ActionProposal:
         raise ActionValidationError("An action must use the supported typed proposal.",
                                     code="invalid_proposal")
@@ -114,22 +119,26 @@ def validate_proposal(proposal: ActionProposal) -> ActionProposal:
     if not _positive_id(proposal.target_user_id):
         raise ActionValidationError("Choose a valid member of this server.",
                                     code="invalid_target")
-    if type(proposal.amount) is not int or type(proposal.seconds) is not int:
-        raise ActionValidationError("Amounts and durations must be whole numbers.",
+    if (type(proposal.amount) is not int or type(proposal.seconds) is not int
+            or type(proposal.target_role_id) is not int):
+        raise ActionValidationError("Action arguments must use whole numbers.",
                                     code="invalid_arguments")
     if proposal.action.startswith("economy."):
-        if not 1 <= proposal.amount <= MAX_CATNIP or proposal.seconds != 0:
-            raise ActionValidationError(
-                "Chat adjustments must be 1–1,000,000 Catnip, with no duration.",
-                code="invalid_amount")
+        if not 1 <= proposal.amount <= MAX_CATNIP or proposal.seconds != 0 or proposal.target_role_id != 0:
+            raise ActionValidationError("Chat adjustments must be 1–1,000,000 Catnip, with no duration or role.",
+                                        code="invalid_amount")
     elif proposal.action == "moderation.timeout":
-        if not 1 <= proposal.seconds <= MAX_TIMEOUT_SECONDS or proposal.amount != 0:
-            raise ActionValidationError(
-                "Chat timeouts must be 1 second–24 hours, with no currency amount.",
-                code="invalid_duration")
-    elif proposal.amount != 0 or proposal.seconds != 0:
-        raise ActionValidationError("Removing a timeout takes no amount or duration.",
-                                    code="invalid_arguments")
+        if not 1 <= proposal.seconds <= MAX_TIMEOUT_SECONDS or proposal.amount != 0 or proposal.target_role_id != 0:
+            raise ActionValidationError("Chat timeouts must be 1 second–24 hours, with no currency amount or role.",
+                                        code="invalid_duration")
+    elif proposal.action in ("moderation.remove_timeout", "moderation.kick", "moderation.ban"):
+        if proposal.amount != 0 or proposal.seconds != 0 or proposal.target_role_id != 0:
+            raise ActionValidationError("This moderation action takes no extra arguments.",
+                                        code="invalid_arguments")
+    elif proposal.action == "roles.add":
+        if proposal.amount != 0 or proposal.seconds != 0 or not _positive_id(proposal.target_role_id):
+            raise ActionValidationError("Choose one valid role and member.",
+                                        code="invalid_role")
     return proposal
 
 
@@ -221,44 +230,114 @@ def _target(text: str, *, requester_id: int, target_ids: Sequence[int],
     return reply_target_id
 
 
-def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
-                 reply_target_id: int | None = None) -> ActionProposal | ActionBatch | None:
-    """Recognize one complete direct instruction, or return ``None`` for chat.
+def _normalize_action_word(text: str) -> str:
+    """Correct only a near-match action verb; never rewrite targets or amounts."""
+    clean = _wake_text(text)
+    if not clean:
+        return clean
+    match = re.match(r"^([a-z]+)(?=\\s|$)", clean, _FLAGS)
+    if not match:
+        return clean
+    word = match.group(1).lower()
+    aliases = {"give": "give", "assign": "assign", "timeout": "timeout",
+               "unmute": "unmute", "untimeout": "untimeout", "remove": "remove",
+               "take": "take", "kick": "kick", "ban": "ban", "add": "add",
+               "mute": "mute"}
+    if word in aliases:
+        return clean
+    choices = ("add", "give", "remove", "take", "mute", "timeout",
+               "unmute", "kick", "ban", "assign")
+    close = get_close_matches(word, choices, n=2, cutoff=0.72)
+    if close and (len(close) == 1 or
+                  SequenceMatcher(None, word, close[0]).ratio()
+                  - SequenceMatcher(None, word, close[1]).ratio() >= 0.12):
+        return close[0] + clean[match.end():]
+    return clean
 
-    ``target_ids`` must be the actual user mentions excluding Cinnamon's own
-    mention. ``reply_target_id`` must come from a resolved Discord message.
-    The adapter must additionally reject nonmembers and protected/bot targets.
-    """
+
+def _resolve_role_id(raw: str, *, role_ids: Sequence[int],
+                     role_names: Mapping[str, int]) -> int:
+    mention = re.fullmatch(r"<@&([0-9]{15,22})>", raw.strip())
+    if mention:
+        role_id = int(mention.group(1))
+        if role_id not in set(role_ids):
+            raise ActionValidationError("That role mention could not be verified in this server.",
+                                        code="invalid_role")
+        return role_id
+    name = re.sub(r"\\s+role$", "", raw.strip(), flags=_FLAGS).casefold()
+    exact = [int(uid) for label, uid in role_names.items()
+             if str(label).casefold() == name]
+    if len(exact) == 1 and exact[0] in set(role_ids):
+        return exact[0]
+    # A typo may be corrected only when there is one clearly dominant role name.
+    choices = [str(label).casefold() for label in role_names]
+    close = get_close_matches(name, choices, n=2, cutoff=0.90)
+    if close and (len(close) == 1 or
+                  SequenceMatcher(None, name, close[0]).ratio()
+                  - SequenceMatcher(None, name, close[1]).ratio() >= 0.10):
+        uid = int(role_names[next(k for k in role_names if str(k).casefold() == close[0])])
+        if uid in set(role_ids):
+            return uid
+    raise ActionValidationError("I couldn't identify one unambiguous server role. Mention the role or use its exact name.",
+                                code="ambiguous_role")
+
+
+def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
+                 reply_target_id: int | None = None, role_ids: Sequence[int] = (),
+                 role_names: Mapping[str, int] | None = None) -> ActionProposal | ActionBatch | None:
+    """Parse a direct request into a closed, typed action; never authorize it."""
     if type(text) is not str:
         raise ActionValidationError("The request must be text.", code="invalid_request")
-    clean = _wake_text(text)
-    if re.match(r"^(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b)", clean, _FLAGS):
-        raise ActionValidationError(
-            "I haven't scheduled a reminder. Say 'remind me to check quests in 30 minutes' "
-            "or use /cinnamon-reminder create.",
-            code="unsupported_action")
-    if re.match(r"^start\s+(?:(?:a|the)\s+)?(?:hangry\s+games|game)\b", clean, _FLAGS):
-        raise ActionValidationError(
-            "Chat game launching isn't available yet. Use /hangrygames new; its normal hosting permissions apply.",
-            code="unsupported_action")
-    if re.match(r"^(?:kick|ban)\b", clean, _FLAGS):
-        raise ActionValidationError(
-            "Chat kick/ban actions are paused pending security review. "
-            "Use the existing /kick or /ban slash command with its required permissions.",
-            code="unsupported_action")
-    action_probe = re.sub(r"[\r\n]+", " ", clean)
+    clean = _normalize_action_word(text)
+    clean = re.sub(r"\\s+", " ", clean).strip()
+    if re.match(r"^(?:remind\\s+me\\b|set\\s+(?:a\\s+)?reminder\\b)", clean, _FLAGS):
+        raise ActionValidationError("I haven't scheduled a reminder. Use /cinnamon-reminder create.",
+                                    code="unsupported_action")
+    if re.match(r"^start\\s+(?:(?:a|the)\\s+)?(?:hangry\\s+games|game)\\b", clean, _FLAGS):
+        raise ActionValidationError("Chat game launching isn't available yet. Use /hangrygames new.",
+                                    code="unsupported_action")
+    action_probe = re.sub(r"[\\r\\n]+", " ", clean)
     if not clean or not _ACTION_LIKE.match(action_probe):
         return None
-    if "\n" in clean or "\r" in clean or len(clean) > 2000:
+    if "\\n" in clean or "\\r" in clean or len(clean) > 2000:
         raise ActionValidationError("Send one short action request on a single line.",
                                     code="invalid_request")
-
-    # Closed compound grammar: add one amount to >=2 explicit mentions, then mute one.
+    # One amount is granted independently to every explicitly mentioned member.
+    multi = re.fullmatch(
+        rf"(?:add|give)\\s+(?P<amount>{_QUANTITY})\\s*(?:catnip\\s*)?to\\s+"
+        rf"(?P<targets>{_MENTION}(?:\\s*(?:,|and)\\s*{_MENTION})+)[.!?]?", clean, _FLAGS)
+    if multi:
+        ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", multi["targets"])]
+        all_ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", clean)]
+        if len(ids) < 2 or len(set(ids)) != len(ids) or set(all_ids) != set(target_ids):
+            raise ActionValidationError("Every Catnip recipient must be a different, explicit member mention.",
+                                        code="ambiguous_target")
+        amount = _number(multi["amount"], limit=MAX_CATNIP, label="Catnip amount")
+        return ActionBatch(tuple(validate_proposal(ActionProposal("economy.add_catnip", uid, amount=amount))
+                                 for uid in ids))
+    # Role assignment: role names and role mentions are both supported.
+    role_match = re.fullmatch(
+        rf"(?:add|give|assign)\\s+(?P<role><@&[0-9]{{15,22}}>|.+?\\s+role)\\s+to\\s+(?P<target>{_MENTION})[.!?]?",
+        clean, _FLAGS)
+    if role_match:
+        uid = _target(role_match["target"], requester_id=requester_id,
+                      target_ids=target_ids, reply_target_id=reply_target_id)
+        role_id = _resolve_role_id(role_match["role"], role_ids=role_ids,
+                                   role_names=role_names or {})
+        return validate_proposal(ActionProposal("roles.add", uid, target_role_id=role_id))
+    # Kick and ban always go through an explicit confirmation view.
+    for verb, action in (("kick", "moderation.kick"), ("ban", "moderation.ban")):
+        match = re.fullmatch(rf"{verb}\\s+(?P<target>{_MENTION})[.!?]?", clean, _FLAGS)
+        if match:
+            uid = _target(match["target"], requester_id=requester_id,
+                          target_ids=target_ids, reply_target_id=reply_target_id)
+            return validate_proposal(ActionProposal(action, uid))
+    # Existing combined currency + timeout syntax remains supported.
     batch = re.fullmatch(
-        rf"add\s+(?P<amount>{_QUANTITY})\s+catnip\s+to\s+"
-        rf"(?P<targets>{_MENTION}(?:\s*(?:,|and)\s*{_MENTION})*)"
-        rf"\s*(?:,?\s+and\s+)?mute\s+(?P<mod>{_MENTION})"
-        rf"\s+for\s+(?P<duration>{_QUANTITY})\s*(?P<unit>{_UNIT})[.!?]?",
+        rf"add\\s+(?P<amount>{_QUANTITY})\\s+catnip\\s+to\\s+"
+        rf"(?P<targets>{_MENTION}(?:\\s*(?:,|and)\\s*{_MENTION})*)"
+        rf"\\s*(?:,?\\s+and\\s+)?mute\\s+(?P<mod>{_MENTION})"
+        rf"\\s+for\\s+(?P<duration>{_QUANTITY})\\s*(?P<unit>{_UNIT})[.!?]?",
         clean, _FLAGS)
     if batch:
         mentioned = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", batch["targets"])]
@@ -270,14 +349,12 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
         amount = _number(batch["amount"], limit=MAX_CATNIP, label="Catnip amount")
         quantity = _number(batch["duration"], limit=MAX_TIMEOUT_SECONDS, label="timeout duration")
         unit = batch["unit"].lower()
-        multiplier = (1 if unit.startswith("s") else 60 if unit.startswith("m")
-                      else 3600 if unit.startswith("h") else 86400)
-        seconds = quantity * multiplier
+        seconds = quantity * (1 if unit.startswith("s") else 60 if unit.startswith("m")
+                              else 3600 if unit.startswith("h") else 86400)
         actions = tuple(ActionProposal("economy.add_catnip", uid, amount=amount) for uid in mentioned)
         actions += (ActionProposal("moderation.timeout", int(batch["mod"].strip("<@!>")),
                                   seconds=seconds),)
         return ActionBatch(tuple(validate_proposal(x) for x in actions))
-
     for expression, action in (
         (_ADD, "economy.add_catnip"), (_GIVE, "economy.add_catnip"),
         (_REMOVE, "economy.remove_catnip"), (_TIMEOUT, "moderation.timeout"),
@@ -295,11 +372,11 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
             quantity = _number(match["quantity"], limit=MAX_TIMEOUT_SECONDS,
                                label="timeout duration")
             unit = match["unit"].lower()
-            multiplier = (1 if unit.startswith("s") else 60 if unit.startswith("m")
-                          else 3600 if unit.startswith("h") else 86400)
-            seconds = quantity * multiplier
+            seconds = quantity * (1 if unit.startswith("s") else 60 if unit.startswith("m")
+                                  else 3600 if unit.startswith("h") else 86400)
         return validate_proposal(ActionProposal(action, target, amount, seconds))
     raise ActionValidationError(
-        "I couldn't parse that safely. Try 'add 20k Catnip to @member' or 'remove 500 Catnip from @member'. "
-        "or timeout/unmute one member. Use /help for other commands.",
+        "I couldn't safely identify that action. Try 'add 2k to @member', "
+        "'add yapper role to @member', 'mute @member for 1 minute', "
+        "'kick @member', or 'ban @member'.",
         code="unsupported_request")
