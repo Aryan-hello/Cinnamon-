@@ -283,7 +283,9 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         self.budget_lock = asyncio.Lock()
 
     async def async_init(self):
-        """Load persisted counts. Call once, before add_cog, since __init__ can't await."""
+        """Load persisted counts and schedules once; __init__ cannot await."""
+        if self._data_loaded:
+            return self
         data = await hg_load_data()
         self.game_counts = data["game_counts"]
         self.win_counts = data["win_counts"]
