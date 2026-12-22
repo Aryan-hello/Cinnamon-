@@ -826,7 +826,7 @@ async def _ca_maybe_handle(message, clean_content):
             clean_content, requester_id=message.author.id, target_ids=ids,
             reply_target_id=reply_id,
             role_ids=[role.id for role in getattr(message, "role_mentions", ())],
-            role_names={role.name: role.id for role in message.guild.roles if role.name})
+            role_names={role.name: role.id for role in getattr(message.guild, "roles", ()) if getattr(role, "name", None)})
     except ActionValidationError as exc:
         await message.reply("🐾 " + str(exc), mention_author=False, allowed_mentions=discord.AllowedMentions.none())
         return True
