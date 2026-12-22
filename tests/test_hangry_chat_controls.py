@@ -278,6 +278,38 @@ class HangryChatControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.cog.reserved)
         self.assertTrue(any("fewer than 2" in args[0] for args, _ in self.channel.sent))
 
+    async def test_due_schedule_does_not_launch_when_weekly_budget_is_insufficient(self):
+        self.cog._budget_limit = lambda member: 1000
+        self.cog.scheduled_games[self.channel.id] = {
+            "guild_id": self.guild.id, "channel_id": self.channel.id,
+            "role_id": self.role.id, "host_id": self.actor.id,
+            "sponsor_id": self.actor.id, "catnip_prize": 2000,
+            "run_at": time.time() - 1, "source_id": self.message.id,
+            "status": "scheduled",
+        }
+        self.cog.scheduled_tasks[self.channel.id] = asyncio.current_task()
+        await self.cog._run_scheduled_game(self.channel.id)
+        self.assertFalse(self.cog.launches)
+        self.assertEqual(self.cog.budget_records[(self.guild.id, self.actor.id)]["spent"], 0)
+        self.assertNotIn(self.channel.id, self.cog.scheduled_games)
+
+    async def test_failed_scheduled_launch_refunds_its_atomic_reservation(self):
+        self.cog.scheduled_games[self.channel.id] = {
+            "guild_id": self.guild.id, "channel_id": self.channel.id,
+            "role_id": self.role.id, "host_id": self.actor.id,
+            "sponsor_id": self.actor.id, "catnip_prize": 2000,
+            "run_at": time.time() - 1, "source_id": self.message.id,
+            "status": "scheduled",
+        }
+        async def failed_launch(*args, **kwargs):
+            raise FakeDiscord.HTTPException("launch failed")
+        self.cog.launch = failed_launch
+        self.cog.scheduled_tasks[self.channel.id] = asyncio.current_task()
+        await self.cog._run_scheduled_game(self.channel.id)
+        self.assertEqual(self.cog.budget_records[(self.guild.id, self.actor.id)]["spent"], 0)
+        self.assertNotIn(self.channel.id, self.cog.scheduled_games)
+        self.assertTrue(any("refunded" in args[0] for args, _ in self.channel.sent))
+
     async def test_cancel_scheduled_game_removes_record_and_cancels_task(self):
         task = FakeTask()
         self.cog.scheduled_tasks[self.channel.id] = task
