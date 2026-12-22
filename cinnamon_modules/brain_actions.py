@@ -156,20 +156,19 @@ _UNTIMEOUT = re.compile(
     rf"(?:unmute|untimeout|remove\s+(?:the\s+)?timeout(?:\s+from)?)\s+"
     rf"(?P<target>{_MOD_TARGET}){_END}", _FLAGS)
 _ADD = re.compile(
-    rf"(?:add|give)\s+(?P<amount>{_QUANTITY})\s+catnip\s+to\s+"
+    rf"(?:add|give)\s+(?P<amount>{_QUANTITY})\s*(?:catnip\s*)?to\s+"
     rf"(?P<target>{_MENTION}){_END}", _FLAGS)
 _GIVE = re.compile(
     rf"give\s+(?P<target>{_MENTION}|me)\s+(?P<amount>{_QUANTITY})\s+catnip{_END}",
     _FLAGS)
 _REMOVE = re.compile(
-    rf"(?:remove|take)\s+(?P<amount>{_QUANTITY})\s+catnip\s+from\s+"
+    rf"(?:remove|take)\s+(?P<amount>{_QUANTITY})\s*(?:catnip\s*)?from\s+"
     rf"(?P<target>{_MENTION}){_END}", _FLAGS)
 _ACTION_LIKE = re.compile(
     r"^(?:mute\b|timeout\b|time\s+out\b|unmute\b|untimeout\b|"
     r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
-    r"(?:add|give|remove|take)\b[^\n]*\bcatnip\b|"
-    r"delete\b[^\n]*\bchannel\b|(?:assign|give)\b[^\n]*\brole\b|"
-    r"lock\b[^\n]*\bchannel\b)", _FLAGS)
+    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>)|"
+    r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b)", _FLAGS)
 
 
 def _wake_text(text: str) -> str:
@@ -235,7 +234,7 @@ def _normalize_action_word(text: str) -> str:
     clean = _wake_text(text)
     if not clean:
         return clean
-    match = re.match(r"^([a-z]+)(?=\\s|$)", clean, _FLAGS)
+    match = re.match(r"^([a-z]+)(?=\s|$)", clean, _FLAGS)
     if not match:
         return clean
     word = match.group(1).lower()
@@ -264,7 +263,7 @@ def _resolve_role_id(raw: str, *, role_ids: Sequence[int],
             raise ActionValidationError("That role mention could not be verified in this server.",
                                         code="invalid_role")
         return role_id
-    name = re.sub(r"\\s+role$", "", raw.strip(), flags=_FLAGS).casefold()
+    name = re.sub(r"\s+role$", "", raw.strip(), flags=_FLAGS).casefold()
     exact = [int(uid) for label, uid in role_names.items()
              if str(label).casefold() == name]
     if len(exact) == 1 and exact[0] in set(role_ids):
@@ -289,23 +288,23 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     if type(text) is not str:
         raise ActionValidationError("The request must be text.", code="invalid_request")
     clean = _normalize_action_word(text)
-    clean = re.sub(r"\\s+", " ", clean).strip()
-    if re.match(r"^(?:remind\\s+me\\b|set\\s+(?:a\\s+)?reminder\\b)", clean, _FLAGS):
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if re.match(r"^(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b)", clean, _FLAGS):
         raise ActionValidationError("I haven't scheduled a reminder. Use /cinnamon-reminder create.",
                                     code="unsupported_action")
-    if re.match(r"^start\\s+(?:(?:a|the)\\s+)?(?:hangry\\s+games|game)\\b", clean, _FLAGS):
+    if re.match(r"^start\s+(?:(?:a|the)\s+)?(?:hangry\s+games|game)\b", clean, _FLAGS):
         raise ActionValidationError("Chat game launching isn't available yet. Use /hangrygames new.",
                                     code="unsupported_action")
-    action_probe = re.sub(r"[\\r\\n]+", " ", clean)
+    action_probe = re.sub(r"[\r\n]+", " ", clean)
     if not clean or not _ACTION_LIKE.match(action_probe):
         return None
-    if "\\n" in clean or "\\r" in clean or len(clean) > 2000:
+    if "\n" in clean or "\r" in clean or len(clean) > 2000:
         raise ActionValidationError("Send one short action request on a single line.",
                                     code="invalid_request")
     # One amount is granted independently to every explicitly mentioned member.
     multi = re.fullmatch(
-        rf"(?:add|give)\\s+(?P<amount>{_QUANTITY})\\s*(?:catnip\\s*)?to\\s+"
-        rf"(?P<targets>{_MENTION}(?:\\s*(?:,|and)\\s*{_MENTION})+)[.!?]?", clean, _FLAGS)
+        rf"(?:add|give)\s+(?P<amount>{_QUANTITY})\s*(?:catnip\s*)?to\s+"
+        rf"(?P<targets>{_MENTION}(?:\s*(?:,|and)\s*{_MENTION})+)[.!?]?", clean, _FLAGS)
     if multi:
         ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", multi["targets"])]
         all_ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", clean)]
@@ -317,7 +316,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
                                  for uid in ids))
     # Role assignment: role names and role mentions are both supported.
     role_match = re.fullmatch(
-        rf"(?:add|give|assign)\\s+(?P<role><@&[0-9]{{15,22}}>|.+?\\s+role)\\s+to\\s+(?P<target>{_MENTION})[.!?]?",
+        rf"(?:add|give|assign)\s+(?P<role><@&[0-9]{{15,22}}>|.+?\s+role)\s+to\s+(?P<target>{_MENTION})[.!?]?",
         clean, _FLAGS)
     if role_match:
         uid = _target(role_match["target"], requester_id=requester_id,
@@ -327,17 +326,17 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
         return validate_proposal(ActionProposal("roles.add", uid, target_role_id=role_id))
     # Kick and ban always go through an explicit confirmation view.
     for verb, action in (("kick", "moderation.kick"), ("ban", "moderation.ban")):
-        match = re.fullmatch(rf"{verb}\\s+(?P<target>{_MENTION})[.!?]?", clean, _FLAGS)
+        match = re.fullmatch(rf"{verb}\s+(?P<target>{_MENTION})[.!?]?", clean, _FLAGS)
         if match:
             uid = _target(match["target"], requester_id=requester_id,
                           target_ids=target_ids, reply_target_id=reply_target_id)
             return validate_proposal(ActionProposal(action, uid))
     # Existing combined currency + timeout syntax remains supported.
     batch = re.fullmatch(
-        rf"add\\s+(?P<amount>{_QUANTITY})\\s+catnip\\s+to\\s+"
-        rf"(?P<targets>{_MENTION}(?:\\s*(?:,|and)\\s*{_MENTION})*)"
-        rf"\\s*(?:,?\\s+and\\s+)?mute\\s+(?P<mod>{_MENTION})"
-        rf"\\s+for\\s+(?P<duration>{_QUANTITY})\\s*(?P<unit>{_UNIT})[.!?]?",
+        rf"add\s+(?P<amount>{_QUANTITY})\s+catnip\s+to\s+"
+        rf"(?P<targets>{_MENTION}(?:\s*(?:,|and)\s*{_MENTION})*)"
+        rf"\s*(?:,?\s+and\s+)?mute\s+(?P<mod>{_MENTION})"
+        rf"\s+for\s+(?P<duration>{_QUANTITY})\s*(?P<unit>{_UNIT})[.!?]?",
         clean, _FLAGS)
     if batch:
         mentioned = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", batch["targets"])]
