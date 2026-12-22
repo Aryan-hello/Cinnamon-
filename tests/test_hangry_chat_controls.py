@@ -120,7 +120,7 @@ def load_hangry_controls():
                if isinstance(node, ast.ClassDef) and node.name == "HangryGamesCog")
     keep = {
         "_busy", "preview_role_game_from_chat", "schedule_role_game_from_chat",
-        "_run_scheduled_game", "cancel_from_chat", "set_lobby_prize_from_chat",
+        "_run_scheduled_game", "cancel_from_chat", "set_lobby_prize_from_chat", "on_ready",
     }
     methods = [node for node in cog.body
                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -186,6 +186,29 @@ class HangryChatControlTests(unittest.IsolatedAsyncioTestCase):
         self.cog._budget_record = budget_record
         self.cog._week = lambda: "2026-W51"
         self.cog.launch = launch
+
+    async def test_ready_restores_waiting_schedules_but_never_replays_launching_ones(self):
+        base = {
+            "guild_id": self.guild.id, "channel_id": self.channel.id,
+            "role_id": self.role.id, "host_id": self.actor.id,
+            "sponsor_id": self.actor.id, "catnip_prize": 0,
+            "run_at": time.time() + 600, "source_id": self.message.id,
+        }
+        self.cog.scheduled_games = {
+            self.channel.id: dict(base, status="scheduled"),
+            21: dict(base, channel_id=21, status="launching"),
+        }
+        await self.cog.on_ready()
+        self.assertIn(self.channel.id, self.cog.scheduled_tasks)
+        self.assertNotIn(21, self.cog.scheduled_tasks)
+        self.assertEqual(len(AsyncioShim.created), 1)
+
+    async def test_cancel_active_game_cancels_and_waits_for_runner(self):
+        task = FakeTask()
+        self.cog.active[self.channel.id] = task
+        result = await self.cog.cancel_from_chat(self.message)
+        self.assertIn("Cancelled the active Hangry Game", result)
+        self.assertTrue(task.cancelled)
 
     async def test_preview_counts_only_non_bot_members(self):
         result = await self.cog.preview_role_game_from_chat(self.message, self.role)
