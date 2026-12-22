@@ -61,8 +61,11 @@ class View:
 class Member:
     def __init__(self, guild, uid, *, admin=False, mod=False, rank=10, bot=False):
         self.guild, self.id, self.bot = guild, uid, bot
-        self.guild_permissions = SimpleNamespace(administrator=admin, moderate_members=mod)
+        self.guild_permissions = SimpleNamespace(administrator=admin, moderate_members=mod,
+            manage_roles=False, manage_messages=False, kick_members=False, ban_members=False)
         self.top_role = rank
+        self.roles = []
+        self.timed_out_until = None
         self.display_name = f"member-{uid}"
         self.mention = f"<@{uid}>"
         self.calls = []
@@ -71,6 +74,12 @@ class Member:
         self.calls.append((until, reason))
         if self.failure:
             raise self.failure
+        self.timed_out_until = until
+    async def remove_roles(self, role, *, reason):
+        self.calls.append((role, reason))
+        if self.failure:
+            raise self.failure
+        self.roles = [item for item in self.roles if item.id != role.id]
     def __str__(self):
         return self.display_name
 
@@ -185,7 +194,7 @@ def adapter_runtime(guild=None):
             body.append(node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("_ca_"):
             body.append(node)
-        elif isinstance(node, ast.ClassDef) and node.name == "_CAConfirm":
+        elif isinstance(node, ast.ClassDef) and node.name in ("_CAConfirm", "_CAUndoConfirm"):
             body.append(node)
     exec(compile(ast.Module(body=body, type_ignores=[]), "cinnamon_actions.py", "exec"), ns)
     ns["_ca_settings"](guild.id)["enabled"] = True
