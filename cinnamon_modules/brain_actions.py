@@ -145,8 +145,10 @@ def validate_proposal(proposal: ActionProposal) -> ActionProposal:
 def requires_confirmation(proposal: ActionProposal, *, role_permissions: int = 0) -> bool:
     """Policy thresholds: low-risk changes are direct; destructive actions always confirm."""
     validate_proposal(proposal)
-    if proposal.action.startswith("economy."):
+    if proposal.action == "economy.add_catnip":
         return proposal.amount >= 5000
+    if proposal.action == "economy.remove_catnip":
+        return True
     if proposal.action == "moderation.timeout":
         return proposal.seconds >= 15 * 60
     if proposal.action == "roles.add":
