@@ -462,7 +462,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
         return validate_proposal(ActionProposal("hangry.cancel", requester_id))
     prize_set = re.fullmatch(
         rf"(?:set|change)\s+(?:the\s+)?(?:current\s+)?hangry\s*games?\s+"
-        rf"(?:winner'?s\s+)?prize\s+(?:to|at)\s+(?P<prize>{_QUANTITY})"
+        rf"(?:winner(?:'s)?\s+)?prize\s+(?:to|at)\s+(?P<prize>{_QUANTITY})"
         rf"(?:\s*catnip)?[.!?]?", clean, _FLAGS)
     if prize_set:
         prize = _number(prize_set["prize"], limit=200000, label="Hangry Games prize")
