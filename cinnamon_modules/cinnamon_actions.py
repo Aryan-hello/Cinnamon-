@@ -866,10 +866,12 @@ class _CAConfirm(discord.ui.View):
 
 class _CABatchConfirm(discord.ui.View):
     """One explicit confirmation for a bounded compound action request."""
-    def __init__(self, gid, requester_id, proposals, *, source_id, channel_id):
+    def __init__(self, gid, requester_id, proposals, *, source_id, channel_id,
+                 context_update=None):
         super().__init__(timeout=CONFIRM_SECONDS)
         self.gid, self.requester_id = gid, requester_id
         self.proposals, self.source_id, self.channel_id = tuple(proposals), source_id, channel_id
+        self.context_update = context_update
         self.strong_confirmation = requires_strong_confirmation(self.proposals)
         self.armed = False
         self.used = False
@@ -1030,6 +1032,9 @@ class _CABatchConfirm(discord.ui.View):
                 except (discord.HTTPException, AttributeError, OSError) as exc:
                     results.append(f"{index}. Stopped: server verification/storage error ({type(exc).__name__}).")
                     break
+            if self.context_update:
+                _ca_finalize_context(self.context_update, self.gid,
+                                     self.source_id, self.proposals)
             report = "\n".join(results)
             self.state = "completed"
             self.stop()
