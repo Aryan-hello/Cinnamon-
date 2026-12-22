@@ -1320,6 +1320,99 @@ async def _ca_maybe_handle(message, clean_content):
     if pending and (pending.state == "executing" or (pending.state == "pending" and pending.expires_at > now)):
         await refuse("Finish or cancel your existing confirmation first.")
         return True
+
+    if isinstance(proposal, ActionProposal) and proposal.action == "actions.history":
+        records = _ca_history_records(gid, limit=10)
+        if not records:
+            await message.reply("🐾 No conversational action receipts were found in the last 30 days.",
+                                mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        else:
+            card = discord.Embed(
+                title="🐈 Cinnamon · Recent server actions",
+                description="Latest recorded Catnip, role, and moderation actions. Only authorized staff can view this history.",
+                color=0xD97732,
+            )
+            for index, (receipt_id, record) in enumerate(records, 1):
+                action = record.get("action", "Unknown action")
+                role_name = record.get("target_role_name", "")
+                if action == "actions.undo":
+                    label = "Undo previous action"
+                else:
+                    try:
+                        label = _ca_action_label(
+                            action, int(record.get("seconds", 0)),
+                            int(record.get("actual", 0)), role_name)
+                    except (TypeError, ValueError):
+                        label = str(action)
+                target_name = str(record.get("target_name") or record.get("target_id") or "Unknown target")
+                requester_name = str(record.get("requester_name") or record.get("requester_id") or "Unknown requester")
+                outcome = str(record.get("outcome", "unknown")).upper()
+                when = _ca_datetime.datetime.fromtimestamp(
+                    float(record.get("at", 0)), _ca_datetime.timezone.utc
+                ).strftime("%d %b %Y · %H:%M UTC")
+                card.add_field(
+                    name=f"#{index} · {label}"[:256],
+                    value=(f"**Target:** {target_name}\\n**Requested by:** {requester_name}\\n"
+                           f"**Result:** {outcome} · {when}\\n**Receipt:** {receipt_id}")[:1024],
+                    inline=False,
+                )
+            card.set_footer(text="Receipt history is retained for 30 days.")
+            await message.reply(embed=card, mention_author=False,
+                                allowed_mentions=discord.AllowedMentions.none())
+        if len(_CA_RECENT_SOURCES) >= 10000:
+            _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
+        _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
+        return True
+
+    if isinstance(proposal, ActionProposal) and proposal.action == "actions.undo_last":
+        original_receipt_id, original = _ca_latest_member_action(
+            _ca_receipts(gid), message.author.id)
+        if not original:
+            await refuse("I couldn't find a completed action from you in the recent receipt history.")
+            return True
+        reason = _ca_undo_reason(original)
+        if reason:
+            await refuse(reason)
+            return True
+        target_name = str(original.get("target_name") or original.get("target_id") or "Unknown target")
+        action = original.get("action", "")
+        amount = int(original.get("actual", 0))
+        role_name = str(original.get("target_role_name", ""))
+        if action == "economy.add_catnip":
+            undo_impact = f"Remove {amount:,} Catnip from {target_name}."
+        elif action == "economy.remove_catnip":
+            undo_impact = f"Restore {amount:,} Catnip to {target_name}."
+        elif action == "roles.add":
+            undo_impact = f"Remove the **{role_name or 'recorded'}** role from {target_name}."
+        else:
+            undo_impact = f"Remove only the timeout Cinnamon set on {target_name}, if it is still the same timeout."
+        card = discord.Embed(
+            title="🐈 Cinnamon · Review undo request",
+            description=(f"**Original action:** {_ca_action_label(action, int(original.get('seconds', 0)), amount, role_name)}\\n"
+                         f"**Target:** {target_name}\\n**Requested by:** {message.author.display_name}\\n\\n"
+                         f"**Proposed reversal:** {undo_impact}"),
+            color=0xD97732,
+        )
+        card.add_field(name="Risk level", value=(
+            "HIGH" if action.startswith("economy.") and amount >= 50000 else "ELEVATED"), inline=True)
+        card.add_field(name="Approval window", value="60 seconds · original requester only", inline=True)
+        if action.startswith("economy.") and amount >= 50000:
+            card.add_field(name="Extra safeguard", value="Two separate confirmation clicks are required.", inline=False)
+        card.set_footer(text="Kick, ban, and expired or replaced timeouts cannot be automatically reversed.")
+        view = _CAUndoConfirm(
+            gid, message.author.id, original_receipt_id, original,
+            source_id=message.id, channel_id=message.channel.id,
+        )
+        _CA_PENDING[key] = view
+        if len(_CA_RECENT_SOURCES) >= 10000:
+            _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
+        _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
+        view.message = await message.reply(
+            embed=card, view=view, mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return True
+
     if isinstance(proposal, ActionProposal) and proposal.action == "hangry.role_game":
         if len(_CA_RECENT_SOURCES) >= 10000:
             _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
