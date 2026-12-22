@@ -234,6 +234,12 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
         if not (actor.id == guild.owner_id or actor.guild_permissions.administrator):
             return "Only the server owner or an Administrator can adjust Catnip."
         return "Choose a human member of this server." if target.bot else None
+    if action == "hangry.role_game":
+        if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+                or actor.guild_permissions.manage_messages
+                or actor.guild_permissions.moderate_members):
+            return "You need Manage Messages, Moderate Members, or Administrator to start Hangry Games."
+        return None
     if action == "roles.add":
         if not me or target.bot or target.id == guild.owner_id:
             return "That member is protected from role assignment."
@@ -645,25 +651,41 @@ class _CABatchConfirm(discord.ui.View):
                             await _ca_record_moderation(self.gid, receipt, dict(record, outcome="refused"))
                             results.append(f"{index}. {target.display_name}: BLOCKED — {problem}")
                             break
-                        deadline = _ca_datetime.datetime.now(_ca_datetime.timezone.utc) + _ca_datetime.timedelta(seconds=item.seconds)
                         try:
-                            await target.timeout(deadline, reason=f"Cinnamon confirmed batch; requester {actor.id}; receipt {receipt}")
-                            outcome = "committed"
-                            results.append(f"{index}. Timed out {target.display_name} for {item.seconds//60}m {item.seconds%60}s.")
+                            if item.action == "roles.add":
+                                role = guild.get_role(item.target_role_id)
+                                if (not role or role.is_default() or role.managed
+                                        or role.permissions.value == 0
+                                        or role >= me.top_role
+                                        or (actor.id != guild.owner_id and role >= actor.top_role)):
+                                    raise ActionValidationError("That role is no longer assignable through confirmation.")
+                                await target.add_roles(
+                                    role, reason=f"Cinnamon confirmed batch; requester {actor.id}; receipt {receipt}")
+                                outcome = "committed"
+                                results.append(f"{index}. Added **{role.name}** to {target.display_name}.")
+                            else:
+                                deadline = (_ca_datetime.datetime.now(_ca_datetime.timezone.utc)
+                                            + _ca_datetime.timedelta(seconds=item.seconds))
+                                await target.timeout(deadline, reason=f"Cinnamon confirmed batch; requester {actor.id}; receipt {receipt}")
+                                outcome = "committed"
+                                results.append(f"{index}. Timed out {target.display_name} for {item.seconds//60}m {item.seconds%60}s.")
+                        except ActionValidationError as exc:
+                            outcome = "refused"
+                            results.append(f"{index}. BLOCKED for {target.display_name}: {exc}")
                         except discord.Forbidden:
                             outcome = "failed"
-                            results.append(f"{index}. Discord refused timeout for {target.display_name}.")
+                            results.append(f"{index}. Discord refused the action for {target.display_name}.")
                         except (discord.HTTPException, _ca_asyncio.TimeoutError, OSError):
                             outcome = "uncertain"
-                            results.append(f"{index}. Timeout result for {target.display_name} is uncertain; check audit log.")
+                            results.append(f"{index}. Action result for {target.display_name} is uncertain; check audit log.")
                         await _ca_record_moderation(self.gid, receipt, dict(record, outcome=outcome))
-                        await send_log(self.gid, title="Cinnamon confirmed batch moderation action",
-                            category="moderation", fields=[
+                        await send_log(self.gid, title="Cinnamon confirmed batch action",
+                            category="roles" if item.action == "roles.add" else "moderation", fields=[
                                 ("Requested by", f"{actor} ({actor.id})"),
                                 ("Approved by", f"{actor} ({actor.id})"),
                                 ("Target", f"{target} ({target.id})"),
-                                ("Action", "Timeout"),
-                                ("Duration", f"{item.seconds} seconds"),
+                                ("Action", f"Add role {role.name}" if item.action == "roles.add" and role else "Timeout"),
+                                ("Duration", f"{item.seconds} seconds" if item.action != "roles.add" else "—"),
                                 ("Outcome", outcome),
                                 ("Source message ID", str(self.source_id)),
                                 ("Receipt", receipt),
@@ -854,10 +876,13 @@ async def _ca_maybe_handle(message, clean_content):
         if problem:
             await refuse(f"<@{target.id}>: {problem}")
             return True
-        if item.action == "roles.add":
+        if item.action in ("roles.add", "hangry.role_game"):
             role = message.guild.get_role(item.target_role_id)
-            if (not role or role.is_default() or role.managed
-                    or role >= message.guild.me.top_role
+            if not role or role.is_default() or role.managed:
+                await refuse("That role is not a valid, assignable role in this server.")
+                return True
+            if item.action == "roles.add" and (
+                    role >= message.guild.me.top_role
                     or (message.author.id != message.guild.owner_id and role >= message.author.top_role)):
                 await refuse("That role is protected or above the role hierarchy Cinnamon can manage.")
                 return True
@@ -888,6 +913,22 @@ async def _ca_maybe_handle(message, clean_content):
     pending = _CA_PENDING.get(key)
     if pending and (pending.state == "executing" or (pending.state == "pending" and pending.expires_at > now)):
         await refuse("Finish or cancel your existing confirmation first.")
+        return True
+    if isinstance(proposal, ActionProposal) and proposal.action == "hangry.role_game":
+        if len(_CA_RECENT_SOURCES) >= 10000:
+            _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
+        _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
+        role = message.guild.get_role(proposal.target_role_id)
+        cog = globals().get("HG_COG_INSTANCE")
+        if not cog or not callable(getattr(cog, "start_role_game_from_chat", None)):
+            await refuse("Hangry Games isn't ready right now. Try /hangrygames role.")
+            return True
+        try:
+            result_text = await cog.start_role_game_from_chat(message, role, proposal.amount)
+        except (discord.HTTPException, AttributeError, OSError) as exc:
+            result_text = f"Hangry Games could not start safely ({type(exc).__name__})."
+        await message.reply("🐾 " + result_text, mention_author=False,
+                            allowed_mentions=discord.AllowedMentions.none())
         return True
     if isinstance(proposal, ActionBatch):
         if all(not requires_confirmation(item) for item in proposals):
