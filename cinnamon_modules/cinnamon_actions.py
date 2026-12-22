@@ -61,7 +61,6 @@ def _ca_finalize_context(context_update, gid, source_id, proposals):
         record = _ca_receipts(gid).get(receipt_id)
         if not record or record.get("outcome") != "committed":
             committed = False
-            break
     payload = dict(context_update)
     payload["receipt_ids"] = list(payload.get("receipt_ids", ())) + receipt_ids
     key = tuple(payload.pop("key"))
