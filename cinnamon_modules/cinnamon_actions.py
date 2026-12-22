@@ -618,12 +618,18 @@ class _CABatchConfirm(discord.ui.View):
         if not await self.interaction_check(interaction):
             return
         async with self.lock:
-            if self.used or _ca_time.monotonic() >= self.expires_at:
+            if self.used:
+                return await interaction.response.send_message("This batch was already handled.", ephemeral=True)
+            if _ca_time.monotonic() >= self.expires_at:
                 self.used = True
                 self.state = "expired"
+                self.stop()
                 if _CA_PENDING.get((self.gid, self.requester_id)) is self:
                     _CA_PENDING.pop((self.gid, self.requester_id), None)
-                return await interaction.response.send_message("This batch expired or was already handled.", ephemeral=True)
+                return await interaction.response.edit_message(
+                    content="Batch confirmation expired. No actions were taken.",
+                    embed=None, view=None,
+                )
             if self.strong_confirmation and not self.armed:
                 self.armed = True
                 button.label = "Confirm again"
@@ -780,17 +786,22 @@ class _CABatchConfirm(discord.ui.View):
             await interaction.response.edit_message(content="Batch cancelled. No actions taken.", embed=None, view=None)
 
     async def on_timeout(self):
-        if self.used:
-            return
-        self.used = True
-        self.state = "expired"
-        if _CA_PENDING.get((self.gid, self.requester_id)) is self:
-            _CA_PENDING.pop((self.gid, self.requester_id), None)
-        if self.message:
-            try:
-                await self.message.edit(content="Batch confirmation expired. No action taken.", embed=None, view=None)
-            except discord.HTTPException:
-                pass
+        async with self.lock:
+            if self.used:
+                return
+            self.used = True
+            self.state = "expired"
+            self.stop()
+            if _CA_PENDING.get((self.gid, self.requester_id)) is self:
+                _CA_PENDING.pop((self.gid, self.requester_id), None)
+            if self.message:
+                try:
+                    await self.message.edit(
+                        content="Batch confirmation expired. No actions were taken.",
+                        embed=None, view=None,
+                    )
+                except discord.HTTPException:
+                    pass
 
 
 async def _ca_execute_immediate(message, proposal, target, *, role=None, suffix=""):
