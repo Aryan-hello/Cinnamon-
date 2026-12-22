@@ -236,6 +236,54 @@ class ActionRecognitionTests(unittest.TestCase):
             parse_action(f"start hangrygame with <@&{role_id}> and give winner 201k",
                          requester_id=ACTOR, target_ids=[], role_ids=[role_id])
 
+    def test_hangry_preview_schedule_cancel_and_prize_intents(self):
+        role_id = 523456789012345678
+        preview = parse_action(
+            f"how many people can join from <@&{role_id}>?",
+            requester_id=ACTOR, target_ids=[], role_ids=[role_id])
+        self.assertEqual(preview, ActionProposal(
+            "hangry.role_preview", ACTOR, target_role_id=role_id))
+        preview_named = parse_action(
+            "preview Hangry Games with Yapper role",
+            requester_id=ACTOR, target_ids=[], role_names={"Yapper": role_id})
+        self.assertEqual(preview_named, preview)
+
+        scheduled = parse_action(
+            f"start Hangry Games with <@&{role_id}> in 10 minutes and give winner 2k",
+            requester_id=ACTOR, target_ids=[], role_ids=[role_id])
+        self.assertEqual(scheduled, ActionProposal(
+            "hangry.role_schedule", ACTOR, amount=2000, seconds=600,
+            target_role_id=role_id))
+        scheduled_named = parse_action(
+            "schedule Hangry Games with Yapper role after 2 hours",
+            requester_id=ACTOR, target_ids=[], role_names={"Yapper": role_id})
+        self.assertEqual(scheduled_named, ActionProposal(
+            "hangry.role_schedule", ACTOR, seconds=7200, target_role_id=role_id))
+
+        self.assertEqual(self.parse("cancel the current Hangry Game", mentions=[]),
+                         ActionProposal("hangry.cancel", ACTOR))
+        self.assertEqual(self.parse("set current Hangry Games winner prize to 5k", mentions=[]),
+                         ActionProposal("hangry.prize_set", ACTOR, amount=5000))
+        for phrase in (
+            f"how many people can join from <@&{role_id}>?",
+            f"schedule Hangry Games with <@&{role_id}> in 10 minutes",
+            "cancel the current Hangry Game",
+            "set current Hangry Games winner prize to 5k",
+        ):
+            self.assertTrue(looks_like_action(phrase))
+
+    def test_hangry_schedule_limits_are_enforced(self):
+        role_id = 523456789012345678
+        for delay in ("30 seconds", "2 days"):
+            with self.subTest(delay=delay), self.assertRaises(ActionValidationError):
+                parse_action(
+                    f"schedule Hangry Games with <@&{role_id}> in {delay}",
+                    requester_id=ACTOR, target_ids=[], role_ids=[role_id])
+        with self.assertRaises(ActionValidationError):
+            parse_action(
+                f"schedule Hangry Games with <@&{role_id}> in 10 minutes and give winner 201k",
+                requester_id=ACTOR, target_ids=[], role_ids=[role_id])
+
     def test_compound_catnip_for_multiple_members_and_timeout(self):
         third = 423456789012345678
         text = f"add 2k catnip to <@{MEMBER}> and <@{OTHER}> and mute <@{third}> for 10 minutes"
@@ -362,7 +410,8 @@ class ProposalValidationTests(unittest.TestCase):
         self.assertEqual(set(ACTION_REGISTRY), {
             "economy.add_catnip", "economy.remove_catnip", "moderation.timeout",
             "moderation.remove_timeout", "moderation.kick", "moderation.ban", "roles.add",
-            "hangry.role_game", "actions.history", "actions.undo_last"})
+            "hangry.role_game", "hangry.role_preview", "hangry.role_schedule",
+            "hangry.cancel", "hangry.prize_set", "actions.history", "actions.undo_last"})
         with self.assertRaises(TypeError):
             ACTION_REGISTRY["python.exec"] = object()
         with self.assertRaises(dataclasses.FrozenInstanceError):
