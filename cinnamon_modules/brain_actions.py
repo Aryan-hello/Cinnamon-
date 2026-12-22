@@ -194,7 +194,7 @@ _ACTION_LIKE = re.compile(
     r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
     r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>)|"
     r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
-    r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b)"", _FLAGS)
+    r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b)", _FLAGS)
 
 
 def _wake_text(text: str) -> str:
