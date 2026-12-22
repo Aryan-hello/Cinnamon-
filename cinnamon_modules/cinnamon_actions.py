@@ -552,9 +552,14 @@ async def _ca_perform_undo(gid, requester_id, channel_id, original_receipt_id, r
                     outcome = "committed"
                     detail = f"Removed **{role.name}** from {target.display_name}."
             elif action == "moderation.timeout":
-                expected = _ca_datetime.datetime.fromisoformat(original["timeout_until"])
-                actual = target.timed_out_until
-                if not actual or abs((actual - expected).total_seconds()) > 2:
+                try:
+                    expected = _ca_datetime.datetime.fromisoformat(original["timeout_until"])
+                    actual = target.timed_out_until
+                    matches_original = bool(
+                        actual and abs((actual - expected).total_seconds()) <= 2)
+                except (TypeError, ValueError):
+                    matches_original = False
+                if not matches_original:
                     detail = "The member's current timeout no longer matches the timeout Cinnamon created."
                 else:
                     await target.timeout(
@@ -1107,7 +1112,7 @@ class _CAUndoConfirm(discord.ui.View):
                     self.original_receipt_id, self.source_id,
                 )
                 state = "completed" if detail.startswith(("Reversed ", "Removed ", "That action has already")) else "not_completed"
-            except (discord.HTTPException, AttributeError, OSError) as exc:
+            except (discord.HTTPException, AttributeError, OSError, TypeError, ValueError) as exc:
                 detail = f"The reversal stopped safely ({type(exc).__name__}). Check action history before retrying."
                 state = "uncertain"
             self._finish(state)
