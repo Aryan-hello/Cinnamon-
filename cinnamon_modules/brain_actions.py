@@ -163,9 +163,10 @@ _MOD_TARGET = rf"(?:{_MENTION}|{_RELATIVE})"
 _QUANTITY = r"[+-]?(?:[0-9]+(?:,[0-9]{3})*|[0-9]+(?:\.[0-9]+)?)(?:[kKmM])?"
 _END = r"\s*[.!?]?\s*"
 _UNIT = r"(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)"
+_DURATION_QUANTITY = r"[0-9]+"
 _TIMEOUT = re.compile(
     rf"(?:mute|timeout|time\s+out)\s+(?P<target>{_MOD_TARGET})\s+"
-    rf"(?:for\s+)?(?P<quantity>{_QUANTITY})\s*(?P<unit>{_UNIT}){_END}", _FLAGS)
+    rf"(?:for\s+)?(?P<quantity>{_DURATION_QUANTITY})\s*(?P<unit>{_UNIT}){_END}", _FLAGS)
 _UNTIMEOUT = re.compile(
     rf"(?:unmute|untimeout|remove\s+(?:the\s+)?timeout(?:\s+from)?)\s+"
     rf"(?P<target>{_MOD_TARGET}){_END}", _FLAGS)
@@ -266,6 +267,15 @@ def _normalize_action_word(text: str) -> str:
                   - SequenceMatcher(None, word, close[1]).ratio() >= 0.12):
         return close[0] + clean[match.end():]
     return clean
+
+
+def looks_like_action(text: str) -> bool:
+    """Cheap deterministic prefilter so help/chat routing is not intercepted."""
+    if type(text) is not str:
+        return False
+    clean = _normalize_action_word(text)
+    clean = re.sub(r"\\s+", " ", clean).strip()
+    return bool(clean and _ACTION_LIKE.match(clean))
 
 
 def _resolve_role_id(raw: str, *, role_ids: Sequence[int],
