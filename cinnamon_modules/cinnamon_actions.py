@@ -221,29 +221,53 @@ async def _ca_adjust_catnip(gid, requester_id, target_id, amount, add, source_id
 
 
 def _ca_permission_reason(guild, actor, target, action, *, me=None):
-    """Authorization independent of phrasing and mood; checked again on click."""
+    """Re-check the real actor, target, hierarchy and bot permissions."""
     if not guild or actor.guild.id != guild.id or target.guild.id != guild.id:
         return "This command can only affect a member of this server."
-    if action in ("kick", "ban"):
-        return "Use the existing /kick or /ban slash command; conversational execution awaits a separate security review."
+    me = me or guild.me
     if action.startswith("economy."):
         if not (actor.id == guild.owner_id or actor.guild_permissions.administrator):
-            return "AWWW, YOU THINK YOU HAVE ADMIN PERMISSIONS. 😼 Only the owner or a server Administrator can adjust Catnip."
+            return "Only the server owner or an Administrator can adjust Catnip."
         return "Choose a human member of this server." if target.bot else None
-    me = me or guild.me
-    if not me or target.bot or actor.id == target.id or target.id in (guild.owner_id, me.id):
-        return "That member is protected from this action."
-    if not (actor.id == guild.owner_id or actor.guild_permissions.administrator or actor.guild_permissions.moderate_members):
-        return "You need Timeout Members permission for this request."
-    if target.guild_permissions.administrator or target.guild_permissions.moderate_members:
-        return "Cinnamon won't apply conversational punishments to staff."
-    if actor.id != guild.owner_id and target.top_role >= actor.top_role:
-        return "You cannot moderate someone with an equal or higher role."
-    if target.top_role >= me.top_role:
-        return "Move Cinnamon's role above the target before trying this."
-    if not me.guild_permissions.moderate_members:
-        return "Cinnamon needs Moderate Members permission."
-    return None
+    if action == "roles.add":
+        if target.bot:
+            return "Choose a human member of this server."
+        if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+                or actor.guild_permissions.manage_roles):
+            return "You need Manage Roles permission for this request."
+        if not me or not me.guild_permissions.manage_roles:
+            return "Cinnamon needs Manage Roles permission."
+        return None
+    if action in ("moderation.kick", "moderation.ban", "moderation.timeout",
+                  "moderation.remove_timeout"):
+        if not me or target.bot or actor.id == target.id or target.id in (guild.owner_id, me.id):
+            return "That member is protected from this action."
+        if target.guild_permissions.administrator or target.guild_permissions.moderate_members:
+            return "Cinnamon won't apply conversational punishments to staff."
+        if actor.id != guild.owner_id and target.top_role >= actor.top_role:
+            return "You cannot moderate someone with an equal or higher role."
+        if target.top_role >= me.top_role:
+            return "Move Cinnamon's role above the target before trying this."
+        if action == "moderation.kick":
+            if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+                    or actor.guild_permissions.kick_members):
+                return "You need Kick Members permission for this request."
+            if not me.guild_permissions.kick_members:
+                return "Cinnamon needs Kick Members permission."
+        elif action == "moderation.ban":
+            if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+                    or actor.guild_permissions.ban_members):
+                return "You need Ban Members permission for this request."
+            if not me.guild_permissions.ban_members:
+                return "Cinnamon needs Ban Members permission."
+        else:
+            if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+                    or actor.guild_permissions.moderate_members):
+                return "You need Timeout Members permission for this request."
+            if not me.guild_permissions.moderate_members:
+                return "Cinnamon needs Moderate Members permission."
+        return None
+    return "That conversational action is not supported."
 
 
 async def _ca_fresh_member(guild, uid):
@@ -259,7 +283,7 @@ async def _ca_refresh_roles(guild):
     guild._roles = {role.id: role for role in roles}
 
 
-def _ca_action_label(action, seconds=0, amount=0):
+def _ca_action_label(action, seconds=0, amount=0, role_name=""):
     if action in ("timeout", "moderation.timeout"):
         return f"Time out for {seconds} seconds"
     if action in ("untimeout", "moderation.remove_timeout"):
@@ -268,6 +292,12 @@ def _ca_action_label(action, seconds=0, amount=0):
         return f"Add {amount:,} Catnip"
     if action == "economy.remove_catnip":
         return f"Remove {amount:,} Catnip"
+    if action == "moderation.kick":
+        return "Kick member"
+    if action == "moderation.ban":
+        return "Ban member"
+    if action == "roles.add":
+        return f"Add role {role_name or 'selected role'}"
     raise ValueError("Disallowed action")
 
 
@@ -321,10 +351,11 @@ async def _ca_admin_catnip_command(interaction, member, amount, add):
 
 class _CAConfirm(discord.ui.View):
     def __init__(self, gid, requester_id, target_id, action, seconds=0, *, amount=0,
-                 source_id=None, channel_id=None, balance_before=None):
+                 target_role_id=0, source_id=None, channel_id=None, balance_before=None):
         super().__init__(timeout=CONFIRM_SECONDS)
         self.gid, self.requester_id, self.target_id = gid, requester_id, target_id
         self.action, self.seconds, self.amount = action, seconds, amount
+        self.target_role_id = target_role_id
         self.source_id, self.channel_id = source_id, channel_id
         self.balance_before = balance_before
         self.used = False
@@ -390,7 +421,8 @@ class _CAConfirm(discord.ui.View):
                 self._finish("refused")
                 return await interaction.followup.send("⛔ " + problem, ephemeral=True)
             try:
-                validate_proposal(ActionProposal(self.action, self.target_id, amount=self.amount, seconds=self.seconds))
+                validate_proposal(ActionProposal(self.action, self.target_id, amount=self.amount,
+                                                  seconds=self.seconds, target_role_id=self.target_role_id))
             except ActionValidationError as exc:
                 self._finish("refused")
                 return await interaction.followup.send(str(exc), ephemeral=True)
@@ -412,7 +444,10 @@ class _CAConfirm(discord.ui.View):
                 accepted = self.state == "committed"
                 detail = (f"Balance: {result['after']:,} Catnip." if accepted else result["reason"])
             else:
-                record = {"guild_id": self.gid, "requester_id": actor.id, "target_id": target.id,
+                record = {"guild_id": self.gid, "requester_id": actor.id,
+                          "requester_name": str(actor), "approver_id": interaction.user.id,
+                          "approver_name": str(interaction.user), "target_id": target.id,
+                          "target_name": str(target), "target_role_id": self.target_role_id,
                           "action": self.action, "seconds": self.seconds, "at": _ca_time.time(),
                           "outcome": "executing", "source_id": str(self.source_id)}
                 prepared = await _ca_record_moderation(self.gid, receipt_id, record, initial=True)
@@ -439,13 +474,33 @@ class _CAConfirm(discord.ui.View):
                     self._finish("refused")
                     await _ca_record_moderation(self.gid, receipt_id, dict(record, outcome="refused"))
                     return await interaction.followup.send("⛔ " + problem + " No Discord action was attempted.", ephemeral=True)
-                reason = f"Cinnamon delegated timeout; requester {actor.id}; receipt {receipt_id}"
-                # Use an absolute deadline. A retry must never extend a timeout.
-                deadline = _ca_datetime.datetime.now(_ca_datetime.timezone.utc) + _ca_datetime.timedelta(seconds=self.seconds)
+                reason = f"Cinnamon conversational action; requester {actor.id}; approver {interaction.user.id}; receipt {receipt_id}"
                 try:
-                    await target.timeout(deadline if self.action == "moderation.timeout" else None, reason=reason)
+                    if self.action == "roles.add":
+                        role = guild.get_role(self.target_role_id)
+                        if (not role or role.is_default() or role.managed
+                                or role >= me.top_role
+                                or (actor.id != guild.owner_id and role >= actor.top_role)):
+                            raise ActionValidationError("That role is protected or above the allowed role hierarchy.")
+                        await target.add_roles(role, reason=reason)
+                        detail = f"Added {role.name} to {target.display_name}."
+                    elif self.action == "moderation.kick":
+                        await target.kick(reason=reason)
+                        detail = f"Kicked {target.display_name}."
+                    elif self.action == "moderation.ban":
+                        await target.ban(reason=reason)
+                        detail = f"Banned {target.display_name}."
+                    else:
+                        # Use an absolute deadline. A retry must never extend a timeout.
+                        deadline = (_ca_datetime.datetime.now(_ca_datetime.timezone.utc)
+                                    + _ca_datetime.timedelta(seconds=self.seconds))
+                        await target.timeout(deadline if self.action == "moderation.timeout" else None,
+                                              reason=reason)
+                        detail = ("Discord accepted the action." if self.action == "moderation.timeout"
+                                  else f"Removed timeout from {target.display_name}.")
                     self.state, accepted = "committed", True
-                    detail = "Discord accepted the action."
+                except ActionValidationError as exc:
+                    self.state, accepted, detail = "refused", False, str(exc)
                 except discord.Forbidden:
                     self.state, accepted = "failed", False
                     detail = "Discord refused the action. Check permissions and role hierarchy."
@@ -457,8 +512,10 @@ class _CAConfirm(discord.ui.View):
                 if not saved or saved.status != "committed":
                     detail += " The durable receipt still needs reconciliation."
             self._finish(self.state)
-            audit_fields = [("Guild ID", str(self.gid)), ("Requester ID", str(actor.id)),
-                ("Target ID", str(target.id)), ("Action", label),
+            audit_fields = [("Guild ID", str(self.gid)),
+                ("Requested by", f"{actor} ({actor.id})"),
+                ("Approved by", f"{interaction.user} ({interaction.user.id})"),
+                ("Target", f"{target} ({target.id})"), ("Action", label),
                 ("Source message ID", str(self.source_id)), ("Receipt", receipt_id), ("Status", self.state)]
             if self.action.startswith("economy."):
                 audit_fields.extend((name, str(result[key])) for name, key in (
