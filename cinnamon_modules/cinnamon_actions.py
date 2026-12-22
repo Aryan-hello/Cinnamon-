@@ -12,8 +12,8 @@ import re as _ca_re
 import time as _ca_time
 
 from cinnamon_modules.brain_actions import (
-    ActionProposal, ActionBatch, ActionValidationError, parse_action, validate_proposal,
-    requires_confirmation, action_risk_level, requires_strong_confirmation,
+    ActionProposal, ActionBatch, ActionValidationError, parse_action, parse_amount_amendment,
+    validate_proposal, requires_confirmation, action_risk_level, requires_strong_confirmation,
     MAX_CATNIP, CONFIRM_SECONDS, SOURCE_MAX_AGE_SECONDS, RECEIPT_RETENTION_SECONDS,
 )
 from cinnamon_modules.brain_storage import (
@@ -26,6 +26,8 @@ _CA_PENDING = {}  # (guild, requester) -> confirmation; deliberately expires on 
 _CA_RECENT_SOURCES = {}  # bounded, short-lived rejection/confirmation deduplication
 _CA_PENDING_ADJUSTMENT = None  # a single uncertain writer, protected by bd_store.lock
 _CA_UNDO_LOCKS = {}  # serialize reversals per original receipt
+_CA_CONTEXT = {}  # short-lived, channel/requester-scoped conversational task context
+_CA_CONTEXT_TTL_SECONDS = 300
 _CA_IN_FLIGHT = 0
 
 
@@ -45,6 +47,30 @@ def _ca_user(gid, uid):
 
 def _ca_receipts(gid):
     return advanced_features_data.setdefault("cinnamon_action_receipts_v1", {}).setdefault(str(gid), {})
+
+
+def _ca_finalize_context(context_update, gid, source_id, proposals):
+    """Remember a group grant only after every member receipt is committed."""
+    if not context_update:
+        return
+    committed = True
+    for index, item in enumerate(proposals, 1):
+        receipt_id = f"{gid}:chat:{source_id}:batch:{index}:{item.target_user_id}"
+        record = _ca_receipts(gid).get(receipt_id)
+        if not record or record.get("outcome") != "committed":
+            committed = False
+            break
+    payload = dict(context_update)
+    key = tuple(payload.pop("key"))
+    payload["status"] = "committed" if committed else "partial"
+    payload["source_id"] = source_id
+    payload["expires_at"] = _ca_time.monotonic() + _CA_CONTEXT_TTL_SECONDS
+    for old_key, old_value in list(_CA_CONTEXT.items()):
+        if old_value.get("expires_at", 0) <= _ca_time.monotonic():
+            _CA_CONTEXT.pop(old_key, None)
+    if len(_CA_CONTEXT) >= 1000:
+        _CA_CONTEXT.pop(next(iter(_CA_CONTEXT)))
+    _CA_CONTEXT[key] = payload
 
 
 def _ca_prune_receipts(gid):
