@@ -150,6 +150,9 @@ class Message:
 class Embed:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
+        self.fields = []
+    def add_field(self, **kwargs):
+        self.fields.append(kwargs)
     def set_footer(self, **kwargs):
         self.footer = kwargs
 
