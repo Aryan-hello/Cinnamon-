@@ -56,7 +56,7 @@ ACTION_REGISTRY: Mapping[str, ActionSpec] = MappingProxyType({
     "economy.add_catnip": ActionSpec("administrator"),
     "economy.remove_catnip": ActionSpec("administrator"),
     "moderation.timeout": ActionSpec("moderate_members"),
-    "moderation.remove_timeout": ActionSpec("moderate_members", confirmation_required=False),
+    "moderation.remove_timeout": ActionSpec("moderate_members"),
     "moderation.kick": ActionSpec("kick_members"),
     "moderation.ban": ActionSpec("ban_members"),
     "roles.add": ActionSpec("manage_roles", confirmation_required=False),
