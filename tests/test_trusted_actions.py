@@ -495,7 +495,9 @@ class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
             "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
             "target_id": TARGET, "target_name": "target",
             "action": "economy.add_catnip", "actual": 50000,
-            "before": 0, "after": 50000, "at": 100, "outcome": "committed",
+            "before": 0, "after": 50000,
+            "at": datetime.datetime.now(datetime.timezone.utc).timestamp(),
+            "outcome": "committed",
         }
 
         history = Message(guild, mid=95)
