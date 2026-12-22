@@ -930,6 +930,16 @@ async def _ca_maybe_handle(message, clean_content):
         _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
         role = message.guild.get_role(proposal.target_role_id)
         cog = globals().get("HG_COG_INSTANCE")
+        if not cog:
+            cog_type = globals().get("HangryGamesCog")
+            init_lock = globals().get("HG_COG_INIT_LOCK")
+            if callable(cog_type) and init_lock is not None:
+                async with init_lock:
+                    cog = globals().get("HG_COG_INSTANCE")
+                    if not cog:
+                        cog = cog_type(bot)
+                        await cog.async_init()
+                        globals()["HG_COG_INSTANCE"] = cog
         if not cog or not callable(getattr(cog, "start_role_game_from_chat", None)):
             await refuse("Hangry Games isn't ready right now. Try /hangrygames role.")
             return True
