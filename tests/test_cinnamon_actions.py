@@ -73,6 +73,11 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertIsNotNone(fn(guild,admin,admin,"kick"))
         self.assertIsNotNone(fn(guild,admin,build_member(guild,9000,10),"kick"))
         self.assertIsNotNone(fn(guild,mod,ordinary,"kick"))
+        self.assertIsNone(fn(guild,admin,admin,"actions.history"))
+        self.assertIsNotNone(fn(guild,ordinary,ordinary,"actions.history"))
+        role_manager = build_member(guild,557,70)
+        role_manager.guild_permissions.manage_roles = True
+        self.assertIsNone(fn(guild,role_manager,role_manager,"actions.undo_last"))
 
     def test_role_assignment_checks_member_hierarchy_and_manage_roles(self):
         fn=load_rules()["_ca_permission_reason"]
