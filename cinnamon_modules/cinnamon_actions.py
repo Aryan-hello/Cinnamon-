@@ -1609,6 +1609,52 @@ async def _ca_maybe_handle(message, clean_content):
 
     if isinstance(proposal, ActionProposal) and proposal.action == "actions.undo_last":
         _ca_prune_receipts(gid)
+        group_context = _CA_CONTEXT.get(context_key)
+        if (group_context and group_context.get("kind") == "catnip_group_grant"
+                and group_context.get("expires_at", 0) > now
+                and group_context.get("status") in ("committed", "partial", "partial_undo")):
+            remaining_receipts = []
+            member_names = []
+            total_amount = 0
+            for receipt_id in group_context.get("receipt_ids", ()):
+                record = _ca_receipts(gid).get(receipt_id)
+                if (record and record.get("outcome") == "committed"
+                        and not record.get("undone_at")):
+                    remaining_receipts.append(receipt_id)
+                    total_amount += int(record.get("actual", 0))
+                    member_names.append(str(record.get("target_name") or record.get("target_id")))
+            if remaining_receipts:
+                view = _CAUndoBatchConfirm(
+                    gid, message.author.id, message.channel.id, context_key,
+                    remaining_receipts, source_id=message.id,
+                    total_amount=total_amount,
+                    member_count=len(set(member_names)),
+                )
+                names = ", ".join(dict.fromkeys(member_names[:8]))
+                card = discord.Embed(
+                    title="🐈 Cinnamon · Review group undo",
+                    description=(f"**Group grant:** {group_context.get('amount', 0):,} Catnip per member\n"
+                                 f"**Members:** {len(set(member_names))}\n"
+                                 f"**Committed Catnip to reverse:** {total_amount:,}\n"
+                                 f"**Targets:** {names or 'Recorded group members'}\n\n"
+                                 "This will reverse each still-eligible receipt from the recent group grant. "
+                                 "Members who have spent too much Catnip will be skipped after a safe stop."),
+                    color=0xD97732,
+                )
+                card.add_field(name="Risk level", value="HIGH" if total_amount >= 50000 else "ELEVATED", inline=True)
+                card.add_field(name="Approval window", value="60 seconds · original requester only", inline=True)
+                if total_amount >= 50000:
+                    card.add_field(name="Extra safeguard", value="Two separate confirmation clicks are required.", inline=False)
+                card.set_footer(text="Every member receipt is checked independently. Partial reversals are reported.")
+                _CA_PENDING[key] = view
+                if len(_CA_RECENT_SOURCES) >= 10000:
+                    _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
+                _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
+                view.message = await message.reply(
+                    embed=card, view=view, mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return True
         original_receipt_id, original = _ca_latest_member_action(
             _ca_receipts(gid), message.author.id)
         if not original:
