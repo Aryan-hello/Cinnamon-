@@ -209,6 +209,8 @@ class ConfirmationPolicyTests(unittest.TestCase):
         for amount, expected in ((4999, False), (5000, True), (5001, True)):
             proposal = ActionProposal("economy.add_catnip", MEMBER, amount=amount)
             self.assertEqual(requires_confirmation(proposal), expected)
+        self.assertTrue(requires_confirmation(
+            ActionProposal("economy.remove_catnip", MEMBER, amount=100)))
         for seconds, expected in ((899, False), (900, True), (901, True)):
             proposal = ActionProposal("moderation.timeout", MEMBER, seconds=seconds)
             self.assertEqual(requires_confirmation(proposal), expected)
