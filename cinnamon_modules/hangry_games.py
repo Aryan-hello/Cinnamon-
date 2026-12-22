@@ -46,7 +46,8 @@ def _hg_decode_scheduled(raw) -> dict:
                 or type(source_id) is not int or source_id <= 0
                 or type(budget_reserved) is not bool or type(budget_refunded) is not bool
                 or type(recovery_notified) is not bool
-                or (budget_reserved and not isinstance(budget_week, str))
+                or (budget_reserved and (not isinstance(budget_week, str) or budget_refunded
+                                         or status != "launching"))
                 or not 0 < run_at < 10**12 or run_at != run_at
                 or status not in ("scheduled", "launching")):
             continue
@@ -798,11 +799,9 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         return f"Scheduled Hangry Games with **{role.name}** in {delay_seconds} seconds."
 
     async def _run_scheduled_game(self, channel_id: int):
-        reserved = False
         launched = False
         sponsor = None
         prize = 0
-        guild_id = 0
         try:
             record = self.scheduled_games.get(channel_id)
             if not record:
