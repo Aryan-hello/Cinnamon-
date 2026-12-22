@@ -210,6 +210,8 @@ class ActionRecognitionTests(unittest.TestCase):
                 self.assertEqual(
                     self.parse(phrase, mentions=[]),
                     ActionProposal("actions.undo_last", ACTOR))
+        self.assertTrue(looks_like_action("show my recent actions"))
+        self.assertTrue(looks_like_action("undo my last action"))
         self.assertFalse(requires_confirmation(
             ActionProposal("actions.history", ACTOR)))
         self.assertTrue(requires_confirmation(
