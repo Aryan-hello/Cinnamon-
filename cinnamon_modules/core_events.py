@@ -502,7 +502,9 @@ def _ca_has_contextual_followup(message, clean_content):
         amendment = True
     if not amendment:
         return False
-    guild_id = message.guild.id
+    guild_id = getattr(message.guild, "id", None)
+    if guild_id is None:
+        return False
     channel_id = getattr(getattr(message, "channel", None), "id", None)
     author_id = getattr(getattr(message, "author", None), "id", None)
     if channel_id is None or author_id is None:
@@ -520,9 +522,10 @@ async def _cinnamon_try_assistance(message, clean_content):
             ActionValidationError, looks_like_action, parse_amount_amendment)
         action_handler = globals().get("_ca_maybe_handle")
         contextual_followup = globals().get("_ca_has_contextual_followup")
+        guild_id = getattr(message.guild, "id", None)
         channel_id = getattr(getattr(message, "channel", None), "id", None)
         author_id = getattr(getattr(message, "author", None), "id", None)
-        context_key = (message.guild.id, channel_id, author_id)
+        context_key = (guild_id, channel_id, author_id)
         try:
             amount_followup = parse_amount_amendment(clean_content) is not None
         except ActionValidationError:
@@ -530,8 +533,8 @@ async def _cinnamon_try_assistance(message, clean_content):
         has_action_context = (
             (channel_id is not None and author_id is not None
              and context_key in globals().get("_CA_CONTEXT", {}))
-            or (author_id is not None
-                and (message.guild.id, author_id) in globals().get("_CA_PENDING", {}))
+            or (guild_id is not None and author_id is not None
+                and (guild_id, author_id) in globals().get("_CA_PENDING", {}))
         )
         if ((looks_like_action(clean_content)
              or (amount_followup and has_action_context)
