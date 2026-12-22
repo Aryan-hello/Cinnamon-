@@ -273,8 +273,7 @@ def looks_like_action(text: str) -> bool:
     """Cheap deterministic prefilter so help/chat routing is not intercepted."""
     if type(text) is not str:
         return False
-    clean = _normalize_action_word(text)
-    clean = re.sub(r"\\s+", " ", clean).strip()
+    clean = _normalize_action_word(text).strip()
     return bool(clean and _ACTION_LIKE.match(clean))
 
 
