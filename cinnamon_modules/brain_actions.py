@@ -166,6 +166,62 @@ def requires_confirmation(proposal: ActionProposal, *, role_permissions: int = 0
     return True
 
 
+def action_risk_level(proposals: ActionProposal | ActionBatch | Sequence[ActionProposal],
+                      *, role_permissions: Mapping[int, int] | None = None) -> str:
+    """Classify a validated request for its confirmation preview.
+
+    This is presentation/policy metadata, never authorization. The Discord
+    adapter must still re-check permissions and hierarchy at execution time.
+    """
+    if isinstance(proposals, ActionProposal):
+        items = (proposals,)
+    elif isinstance(proposals, ActionBatch):
+        items = proposals.actions
+    else:
+        items = tuple(proposals)
+    if not items:
+        return "low"
+    for item in items:
+        validate_proposal(item)
+
+    total_catnip = sum(item.amount for item in items
+                       if item.action == "economy.add_catnip")
+    destructive = sum(item.action in ("moderation.kick", "moderation.ban")
+                      for item in items)
+    if destructive >= 3 or total_catnip >= 100_000:
+        return "critical"
+    if (total_catnip >= 50_000 or destructive
+            or any(item.action == "moderation.timeout"
+                   and item.seconds >= 12 * 60 * 60 for item in items)):
+        return "high"
+    if any(requires_confirmation(
+            item,
+            role_permissions=(role_permissions or {}).get(item.target_role_id, 0))
+           for item in items):
+        return "elevated"
+    return "low"
+
+
+def requires_strong_confirmation(
+        proposals: ActionProposal | ActionBatch | Sequence[ActionProposal]) -> bool:
+    """Require a deliberate second click for high-impact or mass-destructive work."""
+    if isinstance(proposals, ActionProposal):
+        items = (proposals,)
+    elif isinstance(proposals, ActionBatch):
+        items = proposals.actions
+    else:
+        items = tuple(proposals)
+    if not items:
+        return False
+    for item in items:
+        validate_proposal(item)
+    total_catnip = sum(item.amount for item in items
+                       if item.action == "economy.add_catnip")
+    destructive = sum(item.action in ("moderation.kick", "moderation.ban")
+                      for item in items)
+    return total_catnip >= 50_000 or destructive >= 3
+
+
 _FLAGS = re.IGNORECASE | re.ASCII
 _MENTION = r"<@!?[0-9]{15,22}>"
 _RELATIVE = r"(?:this|that)\s+(?:member|user|person)"
