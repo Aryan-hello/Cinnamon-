@@ -847,9 +847,12 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         if not (permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
             return "You need Manage Messages, Moderate Members, or Administrator to cancel Hangry Games."
+        refunded = False
         async with self.schedule_lock:
-            scheduled = self.scheduled_games.pop(channel.id, None)
+            scheduled = self.scheduled_games.get(channel.id)
             if scheduled:
+                refunded = await self._refund_scheduled_budget(scheduled)
+                self.scheduled_games.pop(channel.id, None)
                 task = self.scheduled_tasks.get(channel.id)
                 if task and not task.done():
                     task.cancel()
@@ -859,8 +862,10 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                             color=discord.Color.red(),
                             fields=[("Channel", channel.mention), ("Cancelled by", f"{actor} ({actor.id})"),
                                     ("Original requester ID", str(scheduled.get("host_id"))),
-                                    ("Scheduled source ID", str(scheduled.get("source_id")))])
-            return "Cancelled the scheduled Hangry Game. No Catnip budget was charged."
+                                    ("Scheduled source ID", str(scheduled.get("source_id"))),
+                                    ("Budget refunded", str(refunded))])
+            return ("Cancelled the scheduled Hangry Game. Any reserved Catnip budget was refunded."
+                    if refunded else "Cancelled the scheduled Hangry Game. No Catnip budget was charged.")
         lobby = self.lobbies.pop(channel.id, None)
         if lobby:
             lobby.started = True
@@ -1080,9 +1085,12 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
     @app_commands.guild_only()
     async def cancel(self, interaction: discord.Interaction):
         if not _hangry_runner_allowed(interaction): return await cinnamon_send(interaction,"Only a Hangry Games Runner can cancel a game.",ephemeral=True)
+        refunded = False
         async with self.schedule_lock:
-            scheduled = self.scheduled_games.pop(interaction.channel.id, None)
+            scheduled = self.scheduled_games.get(interaction.channel.id)
             if scheduled:
+                refunded = await self._refund_scheduled_budget(scheduled)
+                self.scheduled_games.pop(interaction.channel.id, None)
                 scheduled_task = self.scheduled_tasks.get(interaction.channel.id)
                 if scheduled_task and not scheduled_task.done():
                     scheduled_task.cancel()
@@ -1092,8 +1100,11 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                             color=discord.Color.red(),
                             fields=[("Channel", interaction.channel.mention),
                                     ("Cancelled by", f"{interaction.user} ({interaction.user.id})"),
-                                    ("Scheduled source ID", str(scheduled.get("source_id")))])
-            return await cinnamon_send(interaction, "🐾 The scheduled Hangry Game was cancelled. No Catnip budget was charged.")
+                                    ("Scheduled source ID", str(scheduled.get("source_id"))),
+                                    ("Budget refunded", str(refunded))])
+            result = ("The scheduled Hangry Game was cancelled and its reserved Catnip budget was refunded."
+                      if refunded else "The scheduled Hangry Game was cancelled. No Catnip budget was charged.")
+            return await cinnamon_send(interaction, "🐾 " + result)
         task = self.active.pop(interaction.channel.id, None)
         if task:
             task.cancel()
