@@ -1451,6 +1451,8 @@ async def _ca_maybe_handle(message, clean_content):
         if not cog:
             await refuse("Hangry Games isn't ready right now. Try /hangrygames role.")
             return True
+        if not getattr(cog, "_data_loaded", False):
+            await cog.async_init()
         try:
             if proposal.action == "hangry.role_game":
                 result_text = await cog.start_role_game_from_chat(
