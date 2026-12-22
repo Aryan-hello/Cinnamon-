@@ -203,6 +203,7 @@ class HGRematchView(discord.ui.View):
 
 
 HG_COG_INSTANCE = None
+HG_COG_INIT_LOCK = asyncio.Lock()
 
 
 class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
