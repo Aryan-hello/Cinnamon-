@@ -1636,7 +1636,7 @@ async def _ca_maybe_handle(message, clean_content):
                 card = discord.Embed(
                     title="🐈 Cinnamon · Review group undo",
                     description=(f"**Group grant:** {group_context.get('amount', 0):,} Catnip per member\n"
-                                 f"**Members:** {len(set(member_names))}\n"
+                                 f"**Members:** {len(member_ids)}\n"
                                  f"**Committed Catnip to reverse:** {total_amount:,}\n"
                                  f"**Targets:** {names or 'Recorded group members'}\n\n"
                                  "This will reverse each still-eligible receipt from the recent group grant. "
