@@ -257,7 +257,7 @@ _ACTION_LIKE = re.compile(
     r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
     r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
     r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b|"
-    r"undo\b|reverse\b|revert\b|(?:show|view|check)\b[^\n]*\baction\s+history\b)", _FLAGS)
+    r"undo\b|reverse\b|revert\b|(?:show|view|check)\b[^\n]*\baction\s+history\b|(?:show|view|check)\b[^\n]*\brecent\s+actions\b)", _FLAGS)
 
 
 
