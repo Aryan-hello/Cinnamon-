@@ -55,7 +55,7 @@ async def check_runtime():
         assert main.flask_app.secret_key == "offline-startup-session-secret"
         assert main._ca_settings(123456789012345678)["enabled"] is False
         assert set(ACTION_REGISTRY) == {
-            "economy.add_catnip", "economy.remove_catnip",
+            "economy.add_catnip", "economy.remove_catnip", "economy.add_catnip_role",
             "moderation.timeout", "moderation.remove_timeout",
             "moderation.kick", "moderation.ban", "roles.add",
             "hangry.role_game", "hangry.role_preview", "hangry.role_schedule",
