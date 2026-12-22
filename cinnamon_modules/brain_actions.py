@@ -256,17 +256,18 @@ def _normalize_action_word(text: str) -> str:
 
 def _resolve_role_id(raw: str, *, role_ids: Sequence[int],
                      role_names: Mapping[str, int]) -> int:
+    known_ids = {int(uid) for uid in role_names.values()}
     mention = re.fullmatch(r"<@&([0-9]{15,22})>", raw.strip())
     if mention:
         role_id = int(mention.group(1))
-        if role_id not in set(role_ids):
+        if role_id not in set(role_ids) | known_ids:
             raise ActionValidationError("That role mention could not be verified in this server.",
                                         code="invalid_role")
         return role_id
     name = re.sub(r"\s+role$", "", raw.strip(), flags=_FLAGS).casefold()
     exact = [int(uid) for label, uid in role_names.items()
              if str(label).casefold() == name]
-    if len(exact) == 1 and exact[0] in set(role_ids):
+    if len(exact) == 1 and exact[0] in known_ids:
         return exact[0]
     # A typo may be corrected only when there is one clearly dominant role name.
     choices = [str(label).casefold() for label in role_names]
@@ -275,7 +276,7 @@ def _resolve_role_id(raw: str, *, role_ids: Sequence[int],
                   SequenceMatcher(None, name, close[0]).ratio()
                   - SequenceMatcher(None, name, close[1]).ratio() >= 0.10):
         uid = int(role_names[next(k for k in role_names if str(k).casefold() == close[0])])
-        if uid in set(role_ids):
+        if uid in known_ids:
             return uid
     raise ActionValidationError("I couldn't identify one unambiguous server role. Mention the role or use its exact name.",
                                 code="ambiguous_role")
