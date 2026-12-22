@@ -1615,6 +1615,7 @@ async def _ca_maybe_handle(message, clean_content):
                 and group_context.get("status") in ("committed", "partial", "partial_undo")):
             remaining_receipts = []
             member_names = []
+            member_ids = set()
             total_amount = 0
             for receipt_id in group_context.get("receipt_ids", ()):
                 record = _ca_receipts(gid).get(receipt_id)
@@ -1622,13 +1623,14 @@ async def _ca_maybe_handle(message, clean_content):
                         and not record.get("undone_at")):
                     remaining_receipts.append(receipt_id)
                     total_amount += int(record.get("actual", 0))
+                    member_ids.add(record.get("target_id"))
                     member_names.append(str(record.get("target_name") or record.get("target_id")))
             if remaining_receipts:
                 view = _CAUndoBatchConfirm(
                     gid, message.author.id, message.channel.id, context_key,
                     remaining_receipts, source_id=message.id,
                     total_amount=total_amount,
-                    member_count=len(set(member_names)),
+                    member_count=len(member_ids),
                 )
                 names = ", ".join(dict.fromkeys(member_names[:8]))
                 card = discord.Embed(
