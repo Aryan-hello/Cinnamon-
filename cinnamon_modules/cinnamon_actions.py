@@ -235,12 +235,16 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
             return "Only the server owner or an Administrator can adjust Catnip."
         return "Choose a human member of this server." if target.bot else None
     if action == "roles.add":
-        if target.bot:
-            return "Choose a human member of this server."
+        if not me or target.bot or target.id == guild.owner_id:
+            return "That member is protected from role assignment."
+        if actor.id != guild.owner_id and target.top_role >= actor.top_role:
+            return "You cannot manage roles for a member with an equal or higher role."
+        if target.top_role >= me.top_role:
+            return "Move Cinnamon's role above the target before assigning roles."
         if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
                 or actor.guild_permissions.manage_roles):
             return "You need Manage Roles permission for this request."
-        if not me or not me.guild_permissions.manage_roles:
+        if not me.guild_permissions.manage_roles:
             return "Cinnamon needs Manage Roles permission."
         return None
     if action in ("moderation.kick", "moderation.ban", "moderation.timeout",
