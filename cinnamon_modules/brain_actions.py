@@ -192,7 +192,7 @@ _REMOVE = re.compile(
 _ACTION_LIKE = re.compile(
     r"^(?:mute\b|timeout\b|time\s+out\b|unmute\b|untimeout\b|"
     r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
-    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
+    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{{15,22}}>)|"
     r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
     r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b)", _FLAGS)
 
@@ -333,7 +333,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
                                     code="unsupported_action")
     game = re.fullmatch(
         rf"start\s+(?:(?:a|the)\s+)?hangry\s*games?\s+with\s+"
-        rf"(?P<role><@&[0-9]{15,22}>|.+?)"
+        rf"(?P<role><@&[0-9]{{15,22}}>|.+?)"
         rf"(?:\s+(?:and\s+)?give\s+(?:the\s+)?winner\s+"
         rf"(?P<prize>{_QUANTITY})(?:\s*catnip)?)?[.!?]?", clean, _FLAGS)
     if game:
@@ -368,7 +368,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
                                  for uid in ids))
     # One role can be assigned to a bounded list of explicitly mentioned members.
     multi_role = re.fullmatch(
-        rf"(?:add|give|assign)\s+(?P<role><@&[0-9]{15,22}>|.+?\s+role)(?:\s+role)?\s+to\s+"
+        rf"(?:add|give|assign)\s+(?P<role><@&[0-9]{{15,22}}>|.+?\s+role)(?:\s+role)?\s+to\s+"
         rf"(?P<targets>{_MENTION}(?:\s*(?:,|and)\s*{_MENTION})+)[.!?]?", clean, _FLAGS)
     if multi_role:
         ids = [int(x) for x in re.findall(r"<@!?([0-9]{15,22})>", multi_role["targets"])]
