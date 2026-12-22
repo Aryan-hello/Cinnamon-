@@ -61,6 +61,8 @@ ACTION_REGISTRY: Mapping[str, ActionSpec] = MappingProxyType({
     "moderation.ban": ActionSpec("ban_members"),
     "roles.add": ActionSpec("manage_roles", confirmation_required=False),
     "hangry.role_game": ActionSpec("hangry_runner", confirmation_required=False),
+    "actions.history": ActionSpec("moderator", confirmation_required=False),
+    "actions.undo_last": ActionSpec("moderator"),
 })
 
 
@@ -145,6 +147,10 @@ def validate_proposal(proposal: ActionProposal) -> ActionProposal:
                 or not _positive_id(proposal.target_role_id)):
             raise ActionValidationError("Choose one server role and a prize from 0–200,000 Catnip.",
                                         code="invalid_game")
+    elif proposal.action in ("actions.history", "actions.undo_last"):
+        if proposal.amount != 0 or proposal.seconds != 0 or proposal.target_role_id != 0:
+            raise ActionValidationError("Action history requests take no extra arguments.",
+                                        code="invalid_arguments")
     return proposal
 
 
@@ -159,7 +165,7 @@ def requires_confirmation(proposal: ActionProposal, *, role_permissions: int = 0
         return proposal.seconds >= 15 * 60
     if proposal.action == "roles.add":
         return int(role_permissions) != 0
-    if proposal.action == "hangry.role_game":
+    if proposal.action in ("hangry.role_game", "actions.history"):
         return False
     if proposal.action in ("moderation.kick", "moderation.ban"):
         return True
@@ -246,11 +252,13 @@ _REMOVE = re.compile(
     rf"(?:remove|take)\s+(?P<amount>{_QUANTITY})\s*(?:catnip\s*)?from\s+"
     rf"(?P<target>{_MENTION}){_END}", _FLAGS)
 _ACTION_LIKE = re.compile(
-    r"^(?:mute\b|timeout\b|time\s+out\b|unmute\b|untimeout\b|"
-    r"remove\s+(?:the\s+)?timeout\b|kick\b|ban\b|purge\b|"
-    r"(?:add|give|remove|take|assign)\b[^\n]*(?:\bcatnip\b|\brole\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
-    r"delete\b[^\n]*\bchannel\b|lock\b[^\n]*\bchannel\b|"
-    r"start\s+(?:(?:a|the)\s+)?hangry\s*games?\b)", _FLAGS)
+    r"^(?:mute\\b|timeout\\b|time\\s+out\\b|unmute\\b|untimeout\\b|"
+    r"remove\\s+(?:the\\s+)?timeout\\b|kick\\b|ban\\b|purge\\b|"
+    r"(?:add|give|remove|take|assign)\\b[^\\n]*(?:\\bcatnip\\b|\\brole\\b|<@!?[0-9]{15,22}>|<@&[0-9]{15,22}>)|"
+    r"delete\\b[^\\n]*\\bchannel\\b|lock\\b[^\\n]*\\bchannel\\b|"
+    r"start\\s+(?:(?:a|the)\\s+)?hangry\\s*games?\\b|"
+    r"undo\\b|reverse\\b|revert\\b|(?:show|view|check)\\b[^\\n]*\\baction\\s+history\\b)", _FLAGS)
+
 
 
 def _wake_text(text: str) -> str:
@@ -348,6 +356,7 @@ def _normalize_action_word(text: str) -> str:
         # Moderation wording.
         "silence": "mute", "shush": "mute",
         "unsilence": "unmute", "expel": "kick", "banish": "ban",
+        "undo": "undo", "reverse": "undo", "revert": "undo",
     }
     canonical = aliases.get(word)
     if canonical:
@@ -418,6 +427,17 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     if re.match(r"^(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b)", clean, _FLAGS):
         raise ActionValidationError("I haven't scheduled a reminder. Use /cinnamon-reminder create.",
                                     code="unsupported_action")
+    history = re.fullmatch(
+        r"(?:show|view|check)\\s+(?:(?:my|the)\\s+)?(?:recent\\s+)?"
+        r"(?:action|actions)(?:\\s+history)?|(?:show|view|check)\\s+"
+        r"(?:my\\s+)?action\\s+history", clean, _FLAGS)
+    if history:
+        return validate_proposal(ActionProposal("actions.history", requester_id))
+    undo = re.fullmatch(
+        r"undo\\s+(?:(?:my|the)\\s+)?(?:last|previous|most\\s+recent)\\s+action",
+        clean, _FLAGS)
+    if undo:
+        return validate_proposal(ActionProposal("actions.undo_last", requester_id))
     game = re.fullmatch(
         rf"start\s+(?:(?:a|the)\s+)?hangry\s*games?\s+with\s+"
         rf"(?P<role><@&[0-9]{{15,22}}>|.+?)"
