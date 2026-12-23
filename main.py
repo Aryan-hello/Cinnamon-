@@ -458,7 +458,8 @@ from pathlib import Path as _CINNAMON_PATH
 
 _CINNAMON_MODULE_DIR = _CINNAMON_PATH(__file__).resolve().parent / "cinnamon_modules"
 _CINNAMON_MODULES = (
-    "command_access.py",  # Shared role policy for prefix, slash and conversational command paths.\n    "core_events.py",
+    "command_access.py",  # Shared role policy for prefix, slash and conversational command paths.
+    "core_events.py",
     "general_moderation.py",
     "dashboard_runtime.py",
     "moderation.py",
@@ -520,8 +521,14 @@ def _load_cinnamon_module(filename: str) -> None:
 
 for _cinnamon_module in _CINNAMON_MODULES:
     _load_cinnamon_module(_cinnamon_module)
+    if _cinnamon_module == "core_events.py":
+        _CINNAMON_CORE_SEND_LOG = globals().get("send_log")
 
 del _cinnamon_module
+
+# Later feature modules must not shadow the core Discord audit logger.
+if callable(globals().get("_CINNAMON_CORE_SEND_LOG")):
+    send_log = _CINNAMON_CORE_SEND_LOG
 
 # A missing optional audit logger must never crash setup or command handlers.
 # core_events.py normally defines the full logger; this fallback keeps the
@@ -532,6 +539,11 @@ if not callable(globals().get("send_log")):
             "Audit logger unavailable; event was not delivered (guild=%s, title=%s)",
             guild_id, str(title)[:160],
         )
+
+
+# Load the external activity store after the core logger and every feature module.
+# It wraps the established Discord logger and registers the audit commands/listeners.
+_load_cinnamon_module("audit_storage.py")
 
 
 async def _run_discord_safely():
