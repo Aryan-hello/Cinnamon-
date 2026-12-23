@@ -194,8 +194,10 @@ class HGLobbyView(discord.ui.View):
         if getattr(self, "auto_managed", False):
             return await cinnamon_send(interaction, "🐈 I start this one myself after 2 minutes!", ephemeral=True)
         perms = interaction.user.guild_permissions
-        if not (perms.manage_messages or perms.moderate_members or perms.administrator):
-            return await cinnamon_send(interaction, "Need Manage Messages or Moderate Members to start.", ephemeral=True)
+        access = globals().get("cinnamon_command_access_decision")
+        decision = access(interaction.user, "hangry_games") if callable(access) else None
+        if decision is False or (decision is not True and not (perms.manage_messages or perms.moderate_members or perms.administrator)):
+            return await cinnamon_send(interaction, "Need an allowed Cinnamon Hangry Games role or the existing game-management permission to start.", ephemeral=True)
         if len(self.players) < 2:
             return await cinnamon_send(interaction, "Need at least 2 players.", ephemeral=True)
         if self.catnip_prize and interaction.user.id != self.sponsor.id:
@@ -240,8 +242,10 @@ class HGRematchView(discord.ui.View):
 
     @discord.ui.button(label="Rematch 🔁", style=discord.ButtonStyle.primary)
     async def rematch(self, interaction: discord.Interaction, _: discord.ui.Button):
-        if interaction.user.id != self.host.id and not interaction.user.guild_permissions.manage_messages:
-            return await cinnamon_send(interaction, "Only the host or a mod can start a rematch.", ephemeral=True)
+        access = globals().get("cinnamon_command_access_decision")
+        decision = access(interaction.user, "hangry_games") if callable(access) else None
+        if interaction.user.id != self.host.id and (decision is False or (decision is not True and not interaction.user.guild_permissions.manage_messages)):
+            return await cinnamon_send(interaction, "Only the host or an allowed Cinnamon Hangry Games role can start a rematch.", ephemeral=True)
         if self.cog._busy(interaction.channel.id):
             return await cinnamon_send(interaction, "A game's already running here!", ephemeral=True)
         for c in self.children:
