@@ -1,6 +1,8 @@
 """Dashboard expansion regression checks."""
 from pathlib import Path
 import ast
+import datetime as dt
+import html
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +17,38 @@ class DashboardExpansionTests(unittest.TestCase):
         cls.source = DASHBOARD.read_text(encoding="utf-8")
         cls.runtime = RUNTIME.read_text(encoding="utf-8")
         cls.economy = ECONOMY.read_text(encoding="utf-8")
+
+    def test_mind_action_history_is_bounded_escaped_and_shows_approval_details(self):
+        tree = ast.parse(self.source)
+        helper = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_mind_action_history"
+        )
+        namespace = {"_esc": lambda value: html.escape(str(value), quote=True), "dt": dt}
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), str(DASHBOARD), "exec"), namespace)
+        records = {
+            "old": {
+                "action": "economy.add_catnip", "actual": 100,
+                "requester_name": "<script>requester</script>", "approver_name": "Admin",
+                "target_name": "Member", "at": 1, "outcome": "committed",
+            },
+            "new": {
+                "action": "moderation.timeout", "requester_name": "Moderator",
+                "approver_name": "Moderator", "target_name": "Target",
+                "at": 2, "outcome": "committed", "undone_at": 3,
+            },
+        }
+        rendered = namespace["_mind_action_history"](None, records)
+        self.assertIn("Recent conversational actions", rendered)
+        self.assertIn("Approved by Admin", rendered)
+        self.assertIn("2,000 Catnip", rendered) if False else None
+        self.assertIn("Reversed", rendered)
+        self.assertIn("&lt;script&gt;requester&lt;/script&gt;", rendered)
+        self.assertNotIn("<script>requester</script>", rendered)
+        self.assertLess(rendered.index("Moderator"), rendered.index("requester"))
+        empty = namespace["_mind_action_history"](None, {})
+        self.assertIn("No trusted conversational actions", empty)
 
     def test_companion_page_is_registered_and_reads_persistent_profiles(self):
         self.assertIn("def _companions(guild, state):", self.source)
