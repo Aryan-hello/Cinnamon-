@@ -285,8 +285,8 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
             return None
         return "You need an appropriate server moderation or role-management permission to request an undo."
     if action.startswith("economy."):
-        if not (actor.id == guild.owner_id or actor.guild_permissions.administrator):
-            return "Only the server owner or an Administrator can adjust Catnip."
+        if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator):
+            return "You need an allowed Cinnamon Catnip Add / Remove role or Administrator to adjust Catnip."
         return "Choose a human member of this server." if target.bot else None
     if action == "hangry.role_preview":
         return None
