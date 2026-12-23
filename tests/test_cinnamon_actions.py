@@ -139,6 +139,24 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertIn("async with self.lock:", ACTIONS)
         self.assertIn("Batch confirmation expired. No actions were taken.", ACTIONS)
 
+    def test_action_plans_require_review_and_show_ordered_exact_targets(self):
+        self.assertIn("proposal.is_plan", ACTIONS)
+        self.assertIn('Review action plan', ACTIONS)
+        self.assertIn('Step {index}.', ACTIONS)
+        self.assertIn('Execution order: Steps run in the order shown', ACTIONS)
+        self.assertIn('Completed steps are not', ACTIONS)
+        self.assertIn('if batch_risk == "low" and not proposal.is_plan:', ACTIONS)
+
+    def test_confirmed_action_plans_execute_kick_and_ban_as_the_requested_actions(self):
+        start = ACTIONS.index("class _CABatchConfirm")
+        end = ACTIONS.index("class _CAUndoBatchConfirm", start)
+        batch_view = ACTIONS[start:end]
+        self.assertIn('elif item.action == "moderation.kick":', batch_view)
+        self.assertIn('await target.kick(reason=reason)', batch_view)
+        self.assertIn('elif item.action == "moderation.ban":', batch_view)
+        self.assertIn('await target.ban(reason=reason)', batch_view)
+        self.assertIn('if outcome != "committed":', batch_view)
+
     def test_confirmation_previews_show_risk_scope_and_expiry(self):
         for expected in (
             'name="Impact"', 'name="Risk level"', 'name="Approval window"',
