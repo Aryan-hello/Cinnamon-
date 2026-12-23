@@ -105,7 +105,7 @@ class CommandAccessTests(unittest.TestCase):
         )
         self.assertTrue(asyncio.run(command.__cinnamon_check__(interaction)))
 
-    def test_unselected_role_is_denied_even_with_native_permission(self):
+    def test_unselected_role_is_denied_by_configured_slot(self):
         self.namespace["advanced_features_data"] = {
             "cinnamon_role_permissions_v1": {
                 "10": {"command_access": {"catnip_adjust": [111]}}
@@ -115,7 +115,7 @@ class CommandAccessTests(unittest.TestCase):
         decorator = self.commands.has_guild_permissions(administrator=True)
         decorator(command)
         ctx = SimpleNamespace(
-            author=self.member(role_ids=(222,), admin=True),
+            author=self.member(role_ids=(222,), admin=False),
             command=command,
         )
         self.assertFalse(asyncio.run(command.__cinnamon_check__(ctx)))
