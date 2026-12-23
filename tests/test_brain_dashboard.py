@@ -188,6 +188,8 @@ class BrainPresentationTests(unittest.TestCase):
         self.assertIn('Requires recent engagement', output)
         self.assertIn('not enough recent conversation', output)
         self.assertIn('Storage: Ready', output)
+        self.assertIn('Recent conversational actions', output)
+        self.assertIn('No trusted conversational actions', output)
         self.assertNotIn('One game every', output)
         self.assertNotIn('Next surprise game', output)
         self.assertNotIn('do-not-display', output)
