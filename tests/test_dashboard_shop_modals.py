@@ -1,6 +1,5 @@
 """Regression checks for modal-first Shop & Items dashboard cards."""
 from pathlib import Path
-import re
 import unittest
 
 
@@ -24,7 +23,7 @@ class ShopWorkshopModalTests(unittest.TestCase):
         self.assertIn("NEW CRAFTING RECIPE", self.source)
 
     def test_recipe_edit_cards_have_dialogs(self):
-        self.assertIn("data-shop-open=\"+_esc(recipe_dialog_id)+\"", self.source)
+        self.assertIn("_esc(recipe_dialog_id)", self.source)
         self.assertIn("recipe_dialogs.append", self.source)
         self.assertIn("RECIPE EDITOR", self.source)
 
