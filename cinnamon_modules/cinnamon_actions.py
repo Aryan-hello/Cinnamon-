@@ -1034,8 +1034,11 @@ class _CABatchConfirm(discord.ui.View):
                                 ("Requested by", f"{actor} ({actor.id})"),
                                 ("Approved by", f"{actor} ({actor.id})"),
                                 ("Target", f"{target} ({target.id})"),
-                                ("Action", f"Add role {role.name}" if item.action == "roles.add" and role else "Timeout"),
-                                ("Duration", f"{item.seconds} seconds" if item.action != "roles.add" else "—"),
+                                ("Action", _ca_action_label(
+                                    item.action, item.seconds, item.amount,
+                                    role.name if item.action == "roles.add" and role else "")),
+                                ("Duration", f"{item.seconds} seconds"
+                                 if item.action == "moderation.timeout" else "—"),
                                 ("Outcome", outcome),
                                 ("Source message ID", str(self.source_id)),
                                 ("Receipt", receipt),
