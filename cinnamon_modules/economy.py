@@ -598,7 +598,9 @@ async def economy_inventory_cmd(interaction: discord.Interaction, member: discor
 async def economy_diagnose_cmd(interaction: discord.Interaction, member: discord.Member | None = None):
     access = globals().get("cinnamon_command_access_decision")
     decision = access(interaction.user, "economy_changes") if callable(access) else None
-    if decision is not True and not interaction.user.guild_permissions.administrator:
+    legacy = globals().get("cinnamon_role_has")
+    legacy_allowed = bool(callable(legacy) and legacy(interaction.user, "economy_admin"))
+    if decision is not True and not legacy_allowed and not interaction.user.guild_permissions.administrator:
         return await interaction.response.send_message("Administrator permission or an allowed Cinnamon Economy Changes role is required.", ephemeral=True)
     target = member or interaction.user
     key = economy_key(interaction.guild.id, target.id)
