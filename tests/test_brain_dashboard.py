@@ -169,7 +169,8 @@ class BrainControlTests(unittest.IsolatedAsyncioTestCase):
 
 class BrainPresentationTests(unittest.TestCase):
     def test_boundaries_and_storage_status_are_visible_without_private_values(self):
-        ns = runtime('_mind', _esc=lambda value: html.escape(str(value), quote=True),
+        ns = runtime('_mind', '_mind_action_history',
+                     _esc=lambda value: html.escape(str(value), quote=True),
                      _channel_select=lambda *args, **kwargs: '<select></select>',
                      _form=lambda gid, action, content, button: '<form data-action="' + action + '">' + content + '</form>')
         guild = SimpleNamespace(id=100, get_channel=lambda cid: None, get_member=lambda uid: None)
