@@ -1746,6 +1746,10 @@ async def _ca_maybe_handle(message, clean_content):
         return True
 
     if isinstance(proposal, ActionProposal) and proposal.action.startswith("hangry."):
+        access = globals().get("cinnamon_command_access_decision")
+        if callable(access) and access(message.author, "hangry_games") is False:
+            await refuse("You don't have a Cinnamon role assigned to manage Hangry Games.")
+            return True
         if len(_CA_RECENT_SOURCES) >= 10000:
             _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
         _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
