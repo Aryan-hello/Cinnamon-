@@ -180,8 +180,12 @@ async def _ca_adjust_catnip(gid, requester_id, target_id, amount, add, source_id
             target = await _ca_fresh_member(guild, target_id)
         except (discord.HTTPException, AttributeError):
             return _ca_adjustment_result("refused", "Current server membership could not be verified.")
-        if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator):
-            return _ca_adjustment_result("refused", "Administrator permission changed; no adjustment was made.")
+        access_check = globals().get("cinnamon_command_access_decision")
+        role_decision = access_check(actor, "catnip_adjust") if callable(access_check) else None
+        if role_decision is False:
+            return _ca_adjustment_result("refused", "You no longer have an allowed Cinnamon Catnip Add / Remove role.")
+        if not (role_decision is True or actor.id == guild.owner_id or actor.guild_permissions.administrator):
+            return _ca_adjustment_result("refused", "Administrator permission or an allowed Cinnamon Catnip role is required; no adjustment was made.")
         if conversational and target.bot:
             return _ca_adjustment_result("refused", "Choose a human member of this server.")
         if conversational:
