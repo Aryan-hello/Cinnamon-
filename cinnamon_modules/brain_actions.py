@@ -447,6 +447,51 @@ def _resolve_role_id(raw: str, *, role_ids: Sequence[int],
                                 code="ambiguous_role")
 
 
+def _parse_action_chain(clean: str, *, requester_id: int,
+                        role_ids: Sequence[int],
+                        role_names: Mapping[str, int] | None):
+    """Parse a bounded chain of explicit, independently validated member actions."""
+    parts = re.split(
+        r"\s+and\s+(?=(?:add|give|award|grant|assign|mute|timeout|time\s+out|"
+        r"unmute|untimeout|kick|ban|remove|take|deduct)\b)",
+        clean, flags=_FLAGS)
+    if len(parts) < 2:
+        return None
+    if len(parts) > 5:
+        raise ActionValidationError(
+            "Keep a chained request to five action clauses or fewer.",
+            code="too_many_actions")
+    allowed = {
+        "economy.add_catnip", "economy.remove_catnip",
+        "moderation.timeout", "moderation.remove_timeout",
+        "moderation.kick", "moderation.ban", "roles.add",
+    }
+    combined = []
+    for part in parts:
+        clause_ids = [int(value) for value in
+                      re.findall(r"<@!?([0-9]{15,22})>", part)]
+        try:
+            parsed = parse_action(
+                part, requester_id=requester_id, target_ids=clause_ids,
+                reply_target_id=None, role_ids=role_ids, role_names=role_names)
+        except ActionValidationError:
+            return None
+        if isinstance(parsed, ActionProposal):
+            clause_actions = (parsed,)
+        elif isinstance(parsed, ActionBatch):
+            clause_actions = parsed.actions
+        else:
+            return None
+        if not clause_actions or any(item.action not in allowed for item in clause_actions):
+            return None
+        combined.extend(clause_actions)
+        if len(combined) > 20:
+            raise ActionValidationError(
+                "A chained request can affect at most 20 member actions.",
+                code="too_many_actions")
+    return ActionBatch(tuple(combined))
+
+
 def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
                  reply_target_id: int | None = None, role_ids: Sequence[int] = (),
                  role_names: Mapping[str, int] | None = None) -> ActionProposal | ActionBatch | None:
@@ -462,6 +507,11 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
     if re.match(r"^(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b)", clean, _FLAGS):
         raise ActionValidationError("I haven't scheduled a reminder. Use /cinnamon-reminder create.",
                                     code="unsupported_action")
+    chained = _parse_action_chain(
+        clean, requester_id=requester_id, role_ids=role_ids,
+        role_names=role_names)
+    if chained is not None:
+        return validate_proposal(chained)
     role_grant = re.fullmatch(
         rf"(?:add|give|grant|award)\s+(?:everyone|everybody|all(?:\s+members)?)\s+"
         rf"(?:in|with)\s+(?P<role><@&[0-9]{{15,22}}>|.+?)\s+(?:role\s+)?"
