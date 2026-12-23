@@ -54,6 +54,10 @@ async def check_runtime():
     assert callable(main.audit_event), "External audit storage module did not load"
     assert main._original_send_log is main._CINNAMON_CORE_SEND_LOG, "Audit wrapper is not using the core logger"
     assert main.send_log.__name__ == "send_log", "Audit wrapper did not replace the fallback logger"
+    assert callable(main.on_message), "Discord message handler was not registered"
+    assert main.bot.on_message is main.on_message, "Bot is not wired to Cinnamon message handling"
+    assert callable(main.on_ready), "Discord ready handler was not registered"
+    assert main.bot.on_ready is main.on_ready, "Bot startup/data-loading handler was not registered"
 
     try:
         assert "cinnamon_dashboard" in main.flask_app.blueprints, "Dashboard failed to attach"
