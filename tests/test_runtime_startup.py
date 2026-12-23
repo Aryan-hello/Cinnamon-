@@ -93,6 +93,12 @@ async def check_runtime():
         assert all(len(page) <= 1024 for page in
                    main._help_command_pages(prefix_entries, max_chars=940))
         assert main.bot.get_command("ask") is not None
+        assert main.bot.get_command("addcatnip") is not None
+        assert main.bot.get_command("removecatnip") is not None
+        assert callable(main.cinnamon_command_access_slot)
+        assert main.cinnamon_command_access_slot("economy admin addcatnip") == "catnip_adjust"
+        assert main.cinnamon_command_access_slot("economy income") == "economy_changes"
+        assert callable(main.bot.tree.interaction_check)
         assert main.bot.get_command("ai") is main.bot.get_command("ask")
         assert main.bot.get_command("chat") is main.bot.get_command("ask")
 
