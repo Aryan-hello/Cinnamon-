@@ -763,9 +763,11 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                                            delay_seconds: int = 600) -> str:
         guild, channel, actor = message.guild, message.channel, message.author
         permissions = actor.guild_permissions
-        if not (permissions.administrator or permissions.manage_messages
+        access = globals().get("cinnamon_command_access_decision")
+        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
-            return "You need Manage Messages, Moderate Members, or Administrator to schedule Hangry Games."
+            return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
         if not role or role.guild.id != guild.id or role.is_default() or role.managed:
             return "Choose a normal, assignable role from this server."
         if not getattr(guild, "chunked", True):
@@ -890,9 +892,11 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
     async def cancel_from_chat(self, message: discord.Message) -> str:
         actor, guild, channel = message.author, message.guild, message.channel
         permissions = actor.guild_permissions
-        if not (permissions.administrator or permissions.manage_messages
+        access = globals().get("cinnamon_command_access_decision")
+        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
-            return "You need Manage Messages, Moderate Members, or Administrator to cancel Hangry Games."
+            return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
         refunded = False
         async with self.schedule_lock:
             scheduled = self.scheduled_games.get(channel.id)
@@ -942,9 +946,11 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
     async def set_lobby_prize_from_chat(self, message: discord.Message, amount: int) -> str:
         actor, guild, channel = message.author, message.guild, message.channel
         permissions = actor.guild_permissions
-        if not (permissions.administrator or permissions.manage_messages
+        access = globals().get("cinnamon_command_access_decision")
+        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
-            return "You need Manage Messages, Moderate Members, or Administrator to change a Hangry Games prize."
+            return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
         if type(amount) is not int or not 0 <= amount <= 200000:
             return "The winner's prize must be between 0 and 200,000 Catnip."
         lobby = self.lobbies.get(channel.id)
@@ -972,9 +978,11 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         """Run the existing role-based Hangry Games flow from a trusted chat request."""
         guild, channel, actor = message.guild, message.channel, message.author
         permissions = actor.guild_permissions
-        if not (permissions.administrator or permissions.manage_messages
+        access = globals().get("cinnamon_command_access_decision")
+        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
-            return "You need Manage Messages, Moderate Members, or Administrator to start Hangry Games."
+            return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
         if not role or role.guild.id != guild.id or role.is_default() or role.managed:
             return "Choose a normal, assignable role from this server."
         if not getattr(guild, "chunked", True):
