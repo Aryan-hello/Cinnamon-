@@ -49,6 +49,15 @@ class DashboardExpansionTests(unittest.TestCase):
         self.assertLess(rendered.index("Moderator"), rendered.index("requester"))
         empty = namespace["_mind_action_history"](None, {})
         self.assertIn("No trusted conversational actions", empty)
+        many = {
+            str(index): {"action": f"action_{index}", "target_name": f"Target {index}",
+                         "requester_name": "Admin", "approver_name": "Admin",
+                         "at": index, "outcome": "committed"}
+            for index in range(15)
+        }
+        bounded = namespace["_mind_action_history"](None, many)
+        self.assertIn("Target 14", bounded)
+        self.assertNotIn("Target 0", bounded)
 
     def test_companion_page_is_registered_and_reads_persistent_profiles(self):
         self.assertIn("def _companions(guild, state):", self.source)
