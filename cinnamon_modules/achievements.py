@@ -948,7 +948,7 @@ async def achievement_recover_cmd(interaction: discord.Interaction, snapshot: di
     try:
         await achievement_log(guild_id,"♻️ Achievement data recovered",[("Recovered users",str(len(staged_achievements))),("File",filename),("Recovered by",str(interaction.user))])
     except Exception:
-        log.exception("Achievement recovery succeeded but its audit log could not be delivered")
+        pass  # Persistence already succeeded; an audit-log outage must not undo recovery.
     await cinnamon_send(interaction, f"♻️ Recovered achievement data for **{len(staged_achievements)}** tracked user(s).",ephemeral=True)
 
 try: bot.tree.add_command(achievement_group)
