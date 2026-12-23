@@ -271,6 +271,11 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
     )
     access_check = globals().get("cinnamon_command_access_decision")
     access_decision = access_check(actor, slot) if callable(access_check) and slot else None
+    if access_decision is None and slot in ("moderation", "hangry_games"):
+        legacy = globals().get("cinnamon_role_has")
+        legacy_key = "moderator" if slot == "moderation" else "hangry_runner"
+        if callable(legacy) and legacy(actor, legacy_key):
+            access_decision = True
     if access_decision is False:
         return "You don't have a Cinnamon role assigned to use this action."
     actor_policy_allowed = access_decision is True
