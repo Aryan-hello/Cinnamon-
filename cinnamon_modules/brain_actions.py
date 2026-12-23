@@ -44,6 +44,9 @@ class ActionProposal:
 @dataclass(frozen=True)
 class ActionBatch:
     actions: tuple[ActionProposal, ...]
+    # Explicit chained requests are reviewed as action plans, even when each
+    # individual step would otherwise be low-risk and immediate.
+    is_plan: bool = False
 
 
 @dataclass(frozen=True)
@@ -489,7 +492,7 @@ def _parse_action_chain(clean: str, *, requester_id: int,
             raise ActionValidationError(
                 "A chained request can affect at most 20 member actions.",
                 code="too_many_actions")
-    return ActionBatch(tuple(combined))
+    return ActionBatch(tuple(combined), is_plan=True)
 
 
 def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
