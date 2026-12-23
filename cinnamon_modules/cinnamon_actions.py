@@ -300,7 +300,7 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
     if action == "roles.add":
         if not me or target.bot or target.id == guild.owner_id:
             return "That member is protected from role assignment."
-        if actor.id != guild.owner_id and target.top_role >= actor.top_role:
+        if not actor_policy_allowed and actor.id != guild.owner_id and target.top_role >= actor.top_role:
             return "You cannot manage roles for a member with an equal or higher role."
         if target.top_role >= me.top_role:
             return "Move Cinnamon's role above the target before assigning roles."
