@@ -615,8 +615,10 @@ class _CPAdminAnnouncementConfirm(discord.ui.View):
 
     @discord.ui.button(label="Confirm @everyone announcement", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.owner_id or not interaction.user.guild_permissions.administrator:
-            return await interaction.response.send_message("Only the requesting administrator can confirm.", ephemeral=True)
+        access = globals().get("cinnamon_command_access_decision")
+        decision = access(interaction.user, "event_management") if callable(access) else None
+        if interaction.user.id != self.owner_id or (decision is not True and not interaction.user.guild_permissions.administrator):
+            return await interaction.response.send_message("Only the requesting administrator or an allowed Cinnamon Event Management role can confirm.", ephemeral=True)
         if self.sent:
             return await interaction.response.send_message("Already sent.", ephemeral=True)
         s = _cp_server(interaction.guild.id)
@@ -652,8 +654,10 @@ class _CPAdminAnnouncementConfirm(discord.ui.View):
 @app_commands.checks.has_permissions(administrator=True)
 async def cinnamon_events_announce(interaction: discord.Interaction, channel: discord.TextChannel,
                                   text: app_commands.Range[str, 1, 1700]):
-    if channel.guild.id != interaction.guild.id or not interaction.user.guild_permissions.administrator:
-        return await interaction.response.send_message("Administrator required in this server.", ephemeral=True)
+    access = globals().get("cinnamon_command_access_decision")
+    decision = access(interaction.user, "event_management") if callable(access) else None
+    if channel.guild.id != interaction.guild.id or (decision is not True and not interaction.user.guild_permissions.administrator):
+        return await interaction.response.send_message("Administrator or an allowed Cinnamon Event Management role is required in this server.", ephemeral=True)
     if not channel.permissions_for(interaction.guild.me).send_messages:
         return await interaction.response.send_message("Cinnamon cannot send in that channel.", ephemeral=True)
     # Remove any spoofed mention tokens from the requested text before prefixing.

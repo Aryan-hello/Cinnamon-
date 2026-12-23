@@ -159,8 +159,10 @@ async def community_quote_remove(interaction: discord.Interaction, quote_id: str
     record = cfg["quotes"].get(str(quote_id))
     if not isinstance(record, dict):
         return await cinnamon_send(interaction, "Quote not found.", ephemeral=True)
-    if int(record.get("submitted_by", 0)) != interaction.user.id and not interaction.user.guild_permissions.manage_messages:
-        return await cinnamon_send(interaction, "Only the submitter or a moderator with Manage Messages can remove this quote.", ephemeral=True)
+    access = globals().get("cinnamon_command_access_decision")
+    decision = access(interaction.user, "moderation") if callable(access) else None
+    if decision is False or (int(record.get("submitted_by", 0)) != interaction.user.id and decision is not True and not interaction.user.guild_permissions.manage_messages):
+        return await cinnamon_send(interaction, "Only the submitter or an allowed Cinnamon Moderation role can remove this quote.", ephemeral=True)
     before = _cs_copy.deepcopy(record)
     cfg["quotes"].pop(str(quote_id), None)
     if not await bd_save_data():

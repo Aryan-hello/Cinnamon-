@@ -156,7 +156,7 @@ def _command_log_category(command_name: str) -> str:
         return "levels"
     if root in {"achievement", "achievements"} or "achievement" in name:
         return "achievements"
-    if root in {"quest", "quests", "questshop"} or "quest" in name:
+    if root in {"quest", "quests"} or "quest" in name:
         return "quests"
     if root in {"giveaway", "poll"}:
         return "community"
@@ -251,6 +251,13 @@ async def on_ready():
 
         # First-run-only setup for the extended features below.
         await bd_load_data()
+        migrate_qp = globals().get("migrate_legacy_quest_currency")
+        if callable(migrate_qp) and migrate_qp():
+            try:
+                if not await bd_save_data():
+                    log.warning("Legacy quest-currency cleanup is in memory but was not persisted; it will retry on the next startup.")
+            except Exception:
+                log.exception("Could not persist legacy quest-currency cleanup; it will retry on the next startup.")
         for role_id in reaction_role_ids:
             bot.add_view(ReactionRoleView(role_id))
         bot.add_view(GiveawayView())  # persistent: matched by custom_id, state looked up by message ID
@@ -483,8 +490,59 @@ async def _cinnamon_brain_intent_model_call(prompt: str) -> str:
     return await asyncio.to_thread(_call)
 
 
+def _ca_has_contextual_followup(message, clean_content):
+    """Allow a short amount correction only for its own recent group-action context."""
+    if not getattr(message, "guild", None):
+        return False
+    try:
+        from cinnamon_modules.brain_actions import (
+            ActionValidationError, parse_amount_amendment)
+        amendment = parse_amount_amendment(clean_content) is not None
+    except ActionValidationError:
+        amendment = True
+    if not amendment:
+        return False
+    guild_id = getattr(message.guild, "id", None)
+    if guild_id is None:
+        return False
+    channel_id = getattr(getattr(message, "channel", None), "id", None)
+    author_id = getattr(getattr(message, "author", None), "id", None)
+    if channel_id is None or author_id is None:
+        return False
+    return ((guild_id, channel_id, author_id) in globals().get("_CA_CONTEXT", {})
+            or (guild_id, author_id) in globals().get("_CA_PENDING", {}))
+
+
 async def _cinnamon_try_assistance(message, clean_content):
-    """Use deterministic routes first and a gated, non-authoritative AI fallback."""
+    """Try the trusted action parser first for every message that invited Cinnamon."""
+    # A direct call to Cinnamon is enough to check for a supported admin action;
+    # ordinary conversation still falls through because the parser returns None.
+    if message.guild is not None:
+        from cinnamon_modules.brain_actions import (
+            ActionValidationError, looks_like_action, parse_amount_amendment)
+        action_handler = globals().get("_ca_maybe_handle")
+        contextual_followup = globals().get("_ca_has_contextual_followup")
+        guild_id = getattr(message.guild, "id", None)
+        channel_id = getattr(getattr(message, "channel", None), "id", None)
+        author_id = getattr(getattr(message, "author", None), "id", None)
+        context_key = (guild_id, channel_id, author_id)
+        try:
+            amount_followup = parse_amount_amendment(clean_content) is not None
+        except ActionValidationError:
+            amount_followup = True
+        has_action_context = (
+            (channel_id is not None and author_id is not None
+             and context_key in globals().get("_CA_CONTEXT", {}))
+            or (guild_id is not None and author_id is not None
+                and (guild_id, author_id) in globals().get("_CA_PENDING", {}))
+        )
+        if ((looks_like_action(clean_content)
+             or (amount_followup and has_action_context)
+             or (callable(contextual_followup)
+                 and contextual_followup(message, clean_content)))
+                and callable(action_handler)
+                and await action_handler(message, clean_content)):
+            return True
     from cinnamon_modules.brain_router import classify_intent, Intent
     from cinnamon_modules.brain_intent import plan_intent
     from cinnamon_modules.brain_intent_ai import classify_intent_with_fallback
@@ -863,7 +921,8 @@ async def on_message(message: discord.Message):
     is_ai_channel = guild_id is not None and ai_channels.get(guild_id) == channel_id
     called_by_name = _cp_direct_name(clean_content)
     called_by_name = bool(called_by_name and is_directly_addressed(content, bot_user_id=None))
-    invited = bool(was_mentioned or was_reply_to_bot or called_by_name)
+    invited = bool(was_mentioned or was_reply_to_bot or called_by_name
+                   or _ca_has_contextual_followup(message, clean_content))
     if not invited:
         if message.guild:
             try:
@@ -970,8 +1029,10 @@ async def _change_catnip_prefix(ctx, member, amount, add):
     except discord.HTTPException:
         return await ctx.reply("I couldn't verify your current permissions. Try again shortly.",
                                mention_author=False, allowed_mentions=discord.AllowedMentions.none())
-    if actor.id != ctx.guild.owner_id and not actor.guild_permissions.administrator:
-        return await ctx.reply("⛔ This needs the server owner or an Administrator.",
+    access = globals().get("cinnamon_command_access_decision")
+    role_allowed = access(actor, "catnip_adjust") is True if callable(access) else False
+    if not role_allowed and actor.id != ctx.guild.owner_id and not actor.guild_permissions.administrator:
+        return await ctx.reply("⛔ This needs an allowed Cinnamon Catnip Add / Remove role or an Administrator.",
                                mention_author=False, allowed_mentions=discord.AllowedMentions.none())
     result = await _ca_adjust_catnip(ctx.guild.id, actor.id, member.id, amount, add,
                                     f"prefix:{ctx.message.id}")
@@ -991,6 +1052,26 @@ async def _change_catnip_prefix(ctx, member, amount, add):
 
 
 # ---- XP admin ---------------------------------------------------------------
+async def _claim_level_rewards_for_xp(guild_id: int, user_id: int, level: int, source: str):
+    claim_fn = globals().get("_claim_level_rewards")
+    if not callable(claim_fn):
+        return 0, []
+    reward_total, reward_levels = await claim_fn(guild_id, user_id, level)
+    if reward_total:
+        await achievement_record(guild_id, user_id, "catnip_earned", reward_total)
+        await economy_log(
+            guild_id,
+            title="🏆 Level Catnip reward",
+            fields=[
+                ("User", f"<@{user_id}> ({user_id})"),
+                ("Levels", ", ".join(map(str, reward_levels))),
+                ("Reward", f"+{reward_total:,} Catnip"),
+                ("Source", source),
+            ],
+        )
+    return reward_total, reward_levels
+
+
 async def _change_xp_prefix(ctx, member: discord.Member, amount: int, add: bool):
     if amount <= 0:
         return await ctx.reply("❌ XP amount must be greater than 0.", mention_author=False)
@@ -1001,6 +1082,9 @@ async def _change_xp_prefix(ctx, member: discord.Member, amount: int, add: bool)
     old_level = level_from_xp(before)
     new_level = level_from_xp(after)
     gained_roles = await sync_level_roles(member, new_level)
+    reward_total, _ = await _claim_level_rewards_for_xp(
+        ctx.guild.id, member.id, new_level, "Administrator XP adjustment"
+    ) if add else (0, [])
     await bd_save_data()
     await send_log(ctx.guild.id, title="📈 XP manually changed", category="levels", fields=[
         ("Moderator", f"{ctx.author} ({ctx.author.id})"),
@@ -1014,6 +1098,8 @@ async def _change_xp_prefix(ctx, member: discord.Member, amount: int, add: bool)
     text += f"XP: **{after:,}** • Level: **{new_level}**"
     if gained_roles:
         text += f"\n🎖️ New level role{'s' if len(gained_roles) != 1 else ''}: **{', '.join(gained_roles)}**"
+    if reward_total:
+        text += f"\n🌿 Level reward: **+{reward_total:,} Catnip**"
     await ctx.reply(text, mention_author=False)
 
 
@@ -1051,10 +1137,18 @@ async def add_xp_cmd(interaction: discord.Interaction, member: discord.Member, a
     xp_data[key] = before + amount
     level = level_from_xp(xp_data[key])
     gained = await sync_level_roles(member, level)
+    reward_total, _ = await _claim_level_rewards_for_xp(
+        interaction.guild.id, member.id, level, "Administrator XP grant"
+    )
     await bd_save_data()
     await send_log(interaction.guild.id, title="📈 XP manually added", category="levels", interaction=interaction,
                    fields=[("Member", f"{member} ({member.id})"), ("Amount", f"+{amount:,} XP"), ("XP after", f"{before + amount:,}"), ("Level", str(level))])
-    await cinnamon_send(interaction, f"📈 Added **{amount:,} XP** to {member.mention}. They now have **{before + amount:,} XP** (Level **{level}**)." + (f"\n🎖️ New role: **{', '.join(gained)}**" if gained else ""), allowed_mentions=discord.AllowedMentions.none())
+    reply = f"📈 Added **{amount:,} XP** to {member.mention}. They now have **{before + amount:,} XP** (Level **{level}**)."
+    if gained:
+        reply += f"\n🎖️ New role: **{', '.join(gained)}**"
+    if reward_total:
+        reply += f"\n🌿 Level reward: **+{reward_total:,} Catnip**"
+    await cinnamon_send(interaction, reply, allowed_mentions=discord.AllowedMentions.none())
 
 
 @remove_group.command(name="xp", description="Admin: remove XP from a member")

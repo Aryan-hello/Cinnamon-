@@ -58,7 +58,7 @@ class MoodRulesTests(unittest.TestCase):
 
 class HangryGameBudgetTests(unittest.TestCase):
     def test_legacy_saved_stats_remain_compatible(self):
-        ns = extract("hangry_games.py", {"_hg_decode", "_hg_encode"}, {})
+        ns = extract("hangry_games.py", {"_hg_decode_scheduled", "_hg_decode", "_hg_encode"}, {})
         legacy = {"game_counts": {"1": 22},
                   "win_counts": {"1:10": 4},
                   "kill_counts": {},
@@ -75,6 +75,27 @@ class HangryGameBudgetTests(unittest.TestCase):
         self.assertEqual(decoded_again["win_counts"][(1, 10)], 4)
         self.assertEqual(decoded_again["budget_records"][(1, 10)]["spent"], 12000)
         self.assertEqual(decoded_again["host_records"][(1, 10)]["completed"], 5)
+        scheduled = {
+            "guild_id": 1, "channel_id": 77, "role_id": 88,
+            "host_id": 10, "sponsor_id": 10, "catnip_prize": 2000,
+            "run_at": 1800000000.0, "source_id": 99, "status": "scheduled",
+            "budget_reserved": False, "budget_week": None,
+            "budget_refunded": False, "recovery_notified": False,
+        }
+        decoded_again["scheduled_games"][77] = scheduled
+        roundtrip = ns["_hg_decode"](ns["_hg_encode"](decoded_again))
+        self.assertEqual(roundtrip["scheduled_games"][77], scheduled)
+
+        invalid = dict(scheduled, run_at=True)
+        invalid_reservation = dict(scheduled, budget_reserved=True, budget_week="2026-W51")
+        decoded_invalid = ns["_hg_decode_scheduled"]({
+            "77": scheduled, "78": invalid, "79": invalid_reservation})
+        self.assertEqual(set(decoded_invalid), {77})
+        launching = dict(scheduled, status="launching", budget_reserved=True,
+                          budget_week="2026-W51")
+        decoded_launching = ns["_hg_decode_scheduled"]({"80": launching})
+        self.assertTrue(decoded_launching[80]["budget_reserved"])
+        self.assertEqual(decoded_launching[80]["budget_week"], "2026-W51")
 
     def test_budget_reservation_refund_and_host_bonus(self):
         tree = ast.parse((BASE / "hangry_games.py").read_text())

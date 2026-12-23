@@ -61,8 +61,11 @@ class View:
 class Member:
     def __init__(self, guild, uid, *, admin=False, mod=False, rank=10, bot=False):
         self.guild, self.id, self.bot = guild, uid, bot
-        self.guild_permissions = SimpleNamespace(administrator=admin, moderate_members=mod)
+        self.guild_permissions = SimpleNamespace(administrator=admin, moderate_members=mod,
+            manage_roles=False, manage_messages=False, kick_members=False, ban_members=False)
         self.top_role = rank
+        self.roles = []
+        self.timed_out_until = None
         self.display_name = f"member-{uid}"
         self.mention = f"<@{uid}>"
         self.calls = []
@@ -71,6 +74,12 @@ class Member:
         self.calls.append((until, reason))
         if self.failure:
             raise self.failure
+        self.timed_out_until = until
+    async def remove_roles(self, role, *, reason):
+        self.calls.append((role, reason))
+        if self.failure:
+            raise self.failure
+        self.roles = [item for item in self.roles if item.id != role.id]
     def __str__(self):
         return self.display_name
 
@@ -83,17 +92,34 @@ class Channel:
         return self.permissions
 
 
+class Role:
+    def __init__(self, rid, name="decorative", position=5):
+        self.id, self.name, self.position = rid, name, position
+        self.managed = False
+        self.permissions = SimpleNamespace(value=0)
+    def is_default(self):
+        return False
+    def __ge__(self, other):
+        return self.position >= other
+
+
 class Guild:
     id, owner_id = 10, 777777777777777777
     def __init__(self):
         self.channel = Channel()
         self.me = Member(self, BOT, mod=True, rank=100, bot=True)
+        self.me.guild_permissions.kick_members = True
+        self.me.guild_permissions.ban_members = True
+        self.me.guild_permissions.manage_roles = True
         self.members = {ADMIN: Member(self, ADMIN, admin=True, rank=90),
                         TARGET: Member(self, TARGET), BOT: self.me}
         self.fresh = dict(self.members)
         self._roles = {}
+        self.role_map = {}
     def get_member(self, uid):
         return self.members.get(uid)
+    def get_role(self, rid):
+        return self.role_map.get(rid)
     async def fetch_member(self, uid):
         if uid not in self.fresh:
             raise HTTPException()
@@ -147,6 +173,9 @@ class Message:
 class Embed:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
+        self.fields = []
+    def add_field(self, **kwargs):
+        self.fields.append(kwargs)
     def set_footer(self, **kwargs):
         self.footer = kwargs
 
@@ -179,7 +208,8 @@ def adapter_runtime(guild=None):
             body.append(node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("_ca_"):
             body.append(node)
-        elif isinstance(node, ast.ClassDef) and node.name == "_CAConfirm":
+        elif isinstance(node, ast.ClassDef) and node.name in (
+                "_CAConfirm", "_CAUndoConfirm", "_CAUndoBatchConfirm"):
             body.append(node)
     exec(compile(ast.Module(body=body, type_ignores=[]), "cinnamon_actions.py", "exec"), ns)
     ns["_ca_settings"](guild.id)["enabled"] = True
@@ -379,6 +409,197 @@ class CurrencyTransactions(unittest.IsolatedAsyncioTestCase):
         self.assertIn(rid, json.loads(backend.raw)["advanced_features"]["cinnamon_action_receipts_v1"]["10"])
 
 
+class ActionUndoTransactions(unittest.IsolatedAsyncioTestCase):
+    async def test_catnip_undo_is_durable_and_idempotent(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        ns["economy_balances"][(10, TARGET)] = 200
+        receipt_id = "10:chat:original"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "economy.add_catnip", "actual": 50,
+            "before": 150, "after": 200, "at": datetime.datetime.now(datetime.timezone.utc).timestamp(),
+            "outcome": "committed", "source_id": "original",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 90)
+        self.assertIn("Reversed 50 Catnip", result)
+        self.assertEqual(ns["economy_balance"](10, TARGET), 150)
+        self.assertIn("undone_at", ns["_ca_receipts"](10)[receipt_id])
+        self.assertIn("10:undo:10:chat:original", ns["_ca_receipts"](10))
+
+        again = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 91)
+        self.assertIn("already been undone", again)
+        self.assertEqual(ns["economy_balance"](10, TARGET), 150)
+
+    async def test_catnip_undo_refuses_if_the_grant_has_been_spent(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        ns["economy_balances"][(10, TARGET)] = 30
+        receipt_id = "10:chat:spent"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "economy.add_catnip", "actual": 80,
+            "before": 0, "after": 80, "at": datetime.datetime.now(datetime.timezone.utc).timestamp(),
+            "outcome": "committed", "source_id": "spent",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 92)
+        self.assertIn("balance no longer covers", result)
+        self.assertEqual(ns["economy_balance"](10, TARGET), 30)
+        self.assertNotIn("undone_at", ns["_ca_receipts"](10)[receipt_id])
+
+
+    async def test_role_assignment_undo_removes_only_the_recorded_role(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        role = Role(333333333333333333, "Yapper", position=5)
+        ns["test_guild"].role_map[role.id] = role
+        ns["test_guild"].members[TARGET].roles = [role]
+        receipt_id = "10:chat:role"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "roles.add", "target_role_id": role.id,
+            "target_role_name": role.name, "at": datetime.datetime.now(datetime.timezone.utc).timestamp(), "outcome": "committed",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 93)
+        self.assertIn("Removed **Yapper**", result)
+        self.assertNotIn(role, ns["test_guild"].members[TARGET].roles)
+        self.assertIn("undone_at", ns["_ca_receipts"](10)[receipt_id])
+
+    async def test_timeout_undo_only_removes_the_exact_timeout_created(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        expected = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)
+        ns["test_guild"].members[TARGET].timed_out_until = expected
+        receipt_id = "10:chat:timeout"
+        ns["_ca_receipts"](10)[receipt_id] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "moderation.timeout", "seconds": 300,
+            "timeout_until": expected.isoformat(), "at": datetime.datetime.now(datetime.timezone.utc).timestamp(), "outcome": "committed",
+        }
+
+        result = await ns["_ca_perform_undo"](10, ADMIN, 20, receipt_id, 94)
+        self.assertIn("Removed the timeout originally set", result)
+        self.assertIsNone(ns["test_guild"].members[TARGET].timed_out_until)
+
+    async def test_conversational_history_and_undo_open_review_previews(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        guild = ns["test_guild"]
+        ns["_ca_receipts"](10)["10:chat:history"] = {
+            "guild_id": 10, "requester_id": ADMIN, "requester_name": "admin",
+            "target_id": TARGET, "target_name": "target",
+            "action": "economy.add_catnip", "actual": 50000,
+            "before": 0, "after": 50000,
+            "at": datetime.datetime.now(datetime.timezone.utc).timestamp(),
+            "outcome": "committed",
+        }
+
+        history = Message(guild, mid=95)
+        history.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](history, "show action history"))
+        history_embed = history.replies[0][1]["embed"]
+        self.assertIn("Recent server actions", history_embed.kwargs["title"])
+        self.assertEqual(len(history_embed.fields), 1)
+
+        undo = Message(guild, mid=96)
+        undo.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](undo, "undo my last action"))
+        undo_embed = undo.replies[0][1]["embed"]
+        view = undo.replies[0][1]["view"]
+        self.assertIn("Review undo request", undo_embed.kwargs["title"])
+        self.assertTrue(view.strong_confirmation)
+        self.assertFalse(view.used)
+
+
+class CoreEventContextRouting(unittest.IsolatedAsyncioTestCase):
+    async def test_amount_followup_is_routed_only_with_requester_context(self):
+        source = (Path(__file__).resolve().parents[1]
+                  / "cinnamon_modules" / "core_events.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        node = next(item for item in tree.body
+                    if isinstance(item, ast.AsyncFunctionDef)
+                    and item.name == "_cinnamon_try_assistance")
+        calls = []
+        async def handler(message, text):
+            calls.append((message, text))
+            return True
+        ns = {
+            "_CA_CONTEXT": {(10, 20, ADMIN): {"status": "committed"}},
+            "_CA_PENDING": {}, "_ca_maybe_handle": handler,
+        }
+        exec(compile(ast.Module(body=[node], type_ignores=[]),
+                     "core_events.py", "exec"), ns)
+        message = SimpleNamespace(
+            guild=SimpleNamespace(id=10), channel=SimpleNamespace(id=20),
+            author=SimpleNamespace(id=ADMIN))
+        handled = await ns["_cinnamon_try_assistance"](message, "Actually make it 3k")
+        self.assertTrue(handled)
+        self.assertEqual(calls, [(message, "Actually make it 3k")])
+
+class ConversationalGroupContext(unittest.IsolatedAsyncioTestCase):
+    async def test_role_group_grant_and_followup_apply_only_the_delta(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        guild = ns["test_guild"]
+        role = Role(444444444444444444, "VIP")
+        role.members = [guild.members[ADMIN], guild.members[TARGET]]
+        guild.role_map[role.id] = role
+
+        first = Message(guild, mid=97)
+        first.role_mentions = [role]
+        self.assertTrue(await ns["_ca_maybe_handle"](
+            first, f"give everyone in <@&{role.id}> 2k"))
+        self.assertEqual(ns["economy_balances"][(10, ADMIN)], 2100)
+        self.assertEqual(ns["economy_balances"][(10, TARGET)], 2100)
+        key = (10, guild.channel.id, ADMIN)
+        context = ns["_CA_CONTEXT"][key]
+        self.assertEqual(context["status"], "committed")
+        self.assertEqual(context["amount"], 2000)
+        self.assertEqual(set(context["target_ids"]), {ADMIN, TARGET})
+
+        followup = Message(guild, mid=98)
+        followup.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](followup, "Actually make it 3k"))
+        updated = ns["_CA_CONTEXT"][key]
+        self.assertEqual(updated["status"], "committed")
+        self.assertEqual(updated["amount"], 3000)
+        self.assertEqual(ns["economy_balances"][(10, ADMIN)], 3100)
+        self.assertEqual(ns["economy_balances"][(10, TARGET)], 3100)
+
+        undo_message = Message(guild, mid=99)
+        undo_message.mentions = []
+        self.assertTrue(await ns["_ca_maybe_handle"](undo_message, "undo my last action"))
+        undo_view = undo_message.replies[0][1]["view"]
+        self.assertEqual(len(undo_view.receipt_ids), 4)
+        await undo_view.confirm(interaction(ns), SimpleNamespace(label="Confirm group undo"))
+        self.assertEqual(ns["economy_balances"][(10, ADMIN)], 100)
+        self.assertEqual(ns["economy_balances"][(10, TARGET)], 100)
+        self.assertNotIn(key, ns["_CA_CONTEXT"])
+        self.assertEqual(undo_view.state, "completed")
+
+    async def test_role_group_grants_refuse_more_than_twenty_members(self):
+        ns = adapter_runtime()
+        await storage(ns)
+        guild = ns["test_guild"]
+        role = Role(444444444444444445, "Large")
+        role.members = [Member(guild, 1000 + index) for index in range(21)]
+        guild.role_map[role.id] = role
+        message = Message(guild, mid=99)
+        message.role_mentions = [role]
+        self.assertTrue(await ns["_ca_maybe_handle"](
+            message, f"give everyone in <@&{role.id}> 2k"))
+        self.assertIn("capped at 20", message.replies[0][0][0])
+        self.assertFalse(ns["_CA_CONTEXT"])
+        self.assertFalse(ns["test_logs"])
+
+
 class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
     async def make_view(self, action="economy.add_catnip", *, amount=20, seconds=0):
         ns = adapter_runtime()
@@ -468,7 +689,7 @@ class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
         ns = adapter_runtime()
         await storage(ns)
         message = Message(ns["test_guild"])
-        text = f"add 20 Catnip to <@{TARGET}>"
+        text = f"add 20,000 Catnip to <@{TARGET}>"
         self.assertTrue(await ns["_ca_maybe_handle"](message, text))
         self.assertEqual(len(message.replies), 1)
         self.assertTrue(await ns["_ca_maybe_handle"](message, text))
@@ -477,7 +698,7 @@ class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
         await ns["_ca_maybe_handle"](second, text)
         self.assertIn("existing confirmation", second.replies[0][0][0])
 
-    async def test_expired_source_and_ban_never_open_confirmation(self):
+    async def test_expired_source_is_rejected_and_ban_opens_confirmation(self):
         ns = adapter_runtime()
         await storage(ns)
         message = Message(ns["test_guild"])
@@ -486,8 +707,10 @@ class ConfirmationCallbacks(unittest.IsolatedAsyncioTestCase):
         self.assertIn("too old", message.replies[0][0][0])
         ban = Message(ns["test_guild"], mid=32)
         await ns["_ca_maybe_handle"](ban, f"ban <@{TARGET}>")
-        self.assertIn("slash", ban.replies[0][0][0])
-        self.assertFalse(ns["_CA_PENDING"])
+        pending = ns["_CA_PENDING"][(10, ADMIN)]
+        self.assertEqual(pending.action, "moderation.ban")
+        self.assertEqual(pending.target_id, TARGET)
+        self.assertEqual(len(ban.replies), 1)
 
 
 if __name__ == "__main__":

@@ -148,8 +148,10 @@ async def community_event_cancel(interaction: discord.Interaction, event_id: str
         record = cfg["events"].get(str(event_id))
         if not isinstance(record, dict) or record.get("status") != "scheduled":
             return await cinnamon_send(interaction, "That event is not active.", ephemeral=True)
-        if int(record.get("creator_id", 0)) != interaction.user.id and not interaction.user.guild_permissions.manage_events:
-            return await cinnamon_send(interaction, "Only the event creator or a member with Manage Events can cancel it.", ephemeral=True)
+        access = globals().get("cinnamon_command_access_decision")
+        decision = access(interaction.user, "event_management") if callable(access) else None
+        if decision is False or (int(record.get("creator_id", 0)) != interaction.user.id and decision is not True and not interaction.user.guild_permissions.manage_events):
+            return await cinnamon_send(interaction, "Only the event creator or an allowed Cinnamon Event Management role can cancel it.", ephemeral=True)
         before = _ci_copy.deepcopy(record)
         record["status"] = "cancelled"
         record["cancelled_at"] = int(_ci_time.time())
@@ -194,8 +196,10 @@ class ConfessionModerationView(discord.ui.View):
         self.add_item(button)
 
     async def _remove(self, interaction):
-        if not interaction.guild or interaction.guild.id != self.guild_id or not interaction.user.guild_permissions.manage_messages:
-            return await interaction.response.send_message("Manage Messages permission is required.", ephemeral=True)
+        access = globals().get("cinnamon_command_access_decision")
+        decision = access(interaction.user, "moderation") if callable(access) else None
+        if not interaction.guild or interaction.guild.id != self.guild_id or decision is False or (decision is not True and not interaction.user.guild_permissions.manage_messages):
+            return await interaction.response.send_message("An allowed Cinnamon Moderation role or Manage Messages permission is required.", ephemeral=True)
         cfg = _ci_root(self.guild_id)
         async with _ci_lock(self.guild_id, self.confession_id):
             record = cfg["confessions"].get(self.confession_id)

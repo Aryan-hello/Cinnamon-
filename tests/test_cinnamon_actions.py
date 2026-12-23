@@ -12,7 +12,7 @@ TREE=ast.parse(ACTIONS)
 
 
 def load_rules():
-    functions={"_ca_permission_reason"}
+    functions={"_ca_permission_reason", "_ca_action_impact", "_ca_action_label", "_ca_format_duration", "_ca_recent_records", "_ca_latest_member_action", "_ca_undo_reason"}
     body=[]
     for node in TREE.body:
         if isinstance(node,ast.FunctionDef) and node.name in functions:
@@ -38,7 +38,9 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertEqual(parse_action("mute this member for 1 hour", requester_id=1,
                                       target_ids=[], reply_target_id=int(user_id)).seconds, 3600)
         self.assertEqual(parse(f"unmute <@{user_id}>").action, 'moderation.remove_timeout')
-        for text in (f"ban <@{user_id}>", f"mute <@{user_id}> for 1 hour and ban someone",
+        self.assertEqual(parse(f"ban <@{user_id}>").action, 'moderation.ban')
+        self.assertEqual(parse(f"kick <@{user_id}>").action, 'moderation.kick')
+        for text in (f"mute <@{user_id}> for 1 hour and ban someone",
                      "kick everyone", "mute this member", f"mute {user_id} for 1 hour"):
             with self.subTest(text=text), self.assertRaises(ActionValidationError):
                 parse(text)
@@ -71,6 +73,26 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertIsNotNone(fn(guild,admin,admin,"kick"))
         self.assertIsNotNone(fn(guild,admin,build_member(guild,9000,10),"kick"))
         self.assertIsNotNone(fn(guild,mod,ordinary,"kick"))
+        self.assertIsNone(fn(guild,admin,admin,"actions.history"))
+        self.assertIsNotNone(fn(guild,ordinary,ordinary,"actions.history"))
+        role_manager = build_member(guild,557,70)
+        role_manager.guild_permissions.manage_roles = True
+        self.assertIsNone(fn(guild,role_manager,role_manager,"actions.undo_last"))
+
+    def test_role_assignment_checks_member_hierarchy_and_manage_roles(self):
+        fn=load_rules()["_ca_permission_reason"]
+        guild=types.SimpleNamespace(id=30,owner_id=9000)
+        me=build_member(guild,999,100,bot=True)
+        me.guild_permissions=types.SimpleNamespace(manage_roles=True)
+        guild.me=me
+        mod=build_member(guild,111,70,moderator=True)
+        mod.guild_permissions.manage_roles=True
+        ordinary=build_member(guild,222,15)
+        self.assertIsNone(fn(guild,mod,ordinary,"roles.add"))
+        self.assertIsNotNone(fn(guild,mod,build_member(guild,333,90),"roles.add"))
+        self.assertIsNotNone(fn(guild,mod,build_member(guild,9000,1),"roles.add"))
+        no_permission=build_member(guild,444,70,moderator=True)
+        self.assertIsNotNone(fn(guild,no_permission,ordinary,"roles.add"))
 
     def test_opt_in_and_daily_limit(self):
         self.assertIn('server.get("play_enabled", False)',ACTIONS)
@@ -93,6 +115,87 @@ class SafeCinnamonActionsTests(unittest.TestCase):
         self.assertIn("await send_log(self.gid, title=",ACTIONS)
         self.assertIn("allowed_mentions=discord.AllowedMentions.none()",ACTIONS)
         self.assertIn("not ref.author.bot and ref.guild and ref.guild.id == message.guild.id",ACTIONS)
+
+    def test_action_previews_explain_the_consequences(self):
+        rules = load_rules()
+        impact = rules["_ca_action_impact"]
+        label = rules["_ca_action_label"]
+        format_duration = rules["_ca_format_duration"]
+        self.assertEqual(format_duration(3661), "1 hour 1 minute 1 second")
+        self.assertEqual(format_duration(86400), "1 day")
+        self.assertIn("2,000 Catnip", impact("economy.add_catnip", amount=2000))
+        self.assertIn("1,500 Catnip", impact("economy.remove_catnip", amount=1500))
+        self.assertIn("1 minute", impact("moderation.timeout", seconds=60))
+        self.assertIn("Yapper", impact("roles.add", role_name="Yapper"))
+        self.assertIn("Bans the member", impact("moderation.ban"))
+        self.assertIn("Add 2,000 Catnip", label("economy.add_catnip", amount=2000))
+
+    def test_high_impact_confirmation_requires_a_second_click(self):
+        self.assertIn("self.strong_confirmation = requires_strong_confirmation", ACTIONS)
+        self.assertGreaterEqual(ACTIONS.count('button.label = "Confirm again"'), 2)
+        self.assertIn("No action has been taken yet.", ACTIONS)
+        self.assertIn("No actions have been taken yet.", ACTIONS)
+        self.assertIn("original 60-second window", ACTIONS)
+        self.assertIn("async with self.lock:", ACTIONS)
+        self.assertIn("Batch confirmation expired. No actions were taken.", ACTIONS)
+
+    def test_action_plans_require_review_and_show_ordered_exact_targets(self):
+        self.assertIn("proposal.is_plan", ACTIONS)
+        self.assertIn('Review action plan', ACTIONS)
+        self.assertIn('Step {index}.', ACTIONS)
+        self.assertIn('Execution order: Steps run in the order shown', ACTIONS)
+        self.assertIn('Completed steps are not', ACTIONS)
+        self.assertIn('if batch_risk == "low" and not proposal.is_plan:', ACTIONS)
+
+    def test_confirmed_action_plans_execute_kick_and_ban_as_the_requested_actions(self):
+        start = ACTIONS.index("class _CABatchConfirm")
+        end = ACTIONS.index("class _CAUndoBatchConfirm", start)
+        batch_view = ACTIONS[start:end]
+        self.assertIn('elif item.action == "moderation.kick":', batch_view)
+        self.assertIn('await target.kick(reason=reason)', batch_view)
+        self.assertIn('elif item.action == "moderation.ban":', batch_view)
+        self.assertIn('await target.ban(reason=reason)', batch_view)
+        self.assertIn('if outcome != "committed":', batch_view)
+
+    def test_confirmation_previews_show_risk_scope_and_expiry(self):
+        for expected in (
+            'name="Impact"', 'name="Risk level"', 'name="Approval window"',
+            'name="Affected members"', 'name="Total Catnip"',
+            'name="Extra safeguard"', "batch_risk = action_risk_level",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, ACTIONS)
+
+    def test_action_history_is_recent_sorted_and_requester_scoped_for_undo(self):
+        rules = load_rules()
+        records = {
+            "old": {"requester_id": 1, "action": "economy.add_catnip", "outcome": "committed", "at": 1, "actual": 20},
+            "newer_other": {"requester_id": 2, "action": "moderation.ban", "outcome": "committed", "at": 3},
+            "newer_self": {"requester_id": 1, "action": "moderation.kick", "outcome": "committed", "at": 2},
+        }
+        recent = rules["_ca_recent_records"](records, limit=2)
+        self.assertEqual([item[0] for item in recent], ["newer_other", "newer_self"])
+        latest_id, latest = rules["_ca_latest_member_action"](records, 1)
+        self.assertEqual(latest_id, "newer_self")
+        self.assertEqual(latest["action"], "moderation.kick")
+
+    def test_undo_eligibility_is_limited_to_safe_reversible_receipts(self):
+        reason = load_rules()["_ca_undo_reason"]
+        self.assertIsNone(reason({"outcome": "committed", "action": "economy.add_catnip", "actual": 500}))
+        self.assertIsNone(reason({"outcome": "committed", "action": "roles.add", "target_role_id": 55}))
+        self.assertIsNone(reason({"outcome": "committed", "action": "moderation.timeout", "timeout_until": "2026-12-22T18:00:00+00:00"}))
+        self.assertIn("cannot be safely", reason({"outcome": "committed", "action": "moderation.ban"}))
+        self.assertIn("predates", reason({"outcome": "committed", "action": "moderation.timeout"}))
+        self.assertIn("already been undone", reason({"outcome": "committed", "action": "roles.add", "target_role_id": 55, "undone_at": 123}))
+
+    def test_undo_runtime_rechecks_authority_and_records_original_and_reversal(self):
+        self.assertIn("async def _ca_perform_undo", ACTIONS)
+        self.assertIn("_ca_permission_reason(guild, actor, target, action, me=me)", ACTIONS)
+        self.assertIn("original[\"undone_at\"]", ACTIONS)
+        self.assertIn("undo_of", ACTIONS)
+        self.assertIn("target.remove_roles(", ACTIONS)
+        self.assertIn("target.timed_out_until", ACTIONS)
+        self.assertIn("do not retry blindly", ACTIONS)
 
     def test_global_integration_and_admin_dashboard(self):
         main=(ROOT/"main.py").read_text(encoding="utf8")

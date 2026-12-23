@@ -55,8 +55,11 @@ async def check_runtime():
         assert main.flask_app.secret_key == "offline-startup-session-secret"
         assert main._ca_settings(123456789012345678)["enabled"] is False
         assert set(ACTION_REGISTRY) == {
-            "economy.add_catnip", "economy.remove_catnip",
+            "economy.add_catnip", "economy.remove_catnip", "economy.add_catnip_role",
             "moderation.timeout", "moderation.remove_timeout",
+            "moderation.kick", "moderation.ban", "roles.add",
+            "hangry.role_game", "hangry.role_preview", "hangry.role_schedule",
+            "hangry.cancel", "hangry.prize_set", "actions.history", "actions.undo_last",
         }
 
         # Attach the actual GroupCog without its data-loading async_init or the
@@ -68,7 +71,7 @@ async def check_runtime():
         root_names = [command.name for command in main.bot.tree.get_commands()]
         assert len(root_names) == len(set(root_names)), "Duplicate slash root"
         for path in ("/help", "/ping", "/botstatus", "/hangrygames new",
-                     "/fishing start", "/fishing cast", "/recall",
+                     "/fish", "/recall",
                      "/cinnamon stories", "/cinnamon-mind status",
                      "/cinnamon-mind actions", "/economy collect",
                      "/cinnamon-memory view", "/cinnamon-memory edit",
@@ -90,13 +93,19 @@ async def check_runtime():
         assert all(len(page) <= 1024 for page in
                    main._help_command_pages(prefix_entries, max_chars=940))
         assert main.bot.get_command("ask") is not None
+        assert main.bot.get_command("addcatnip") is not None
+        assert main.bot.get_command("removecatnip") is not None
+        assert callable(main.cinnamon_command_access_slot)
+        assert main.cinnamon_command_access_slot("economy admin addcatnip") == "catnip_adjust"
+        assert main.cinnamon_command_access_slot("economy income") == "economy_changes"
+        assert callable(main.bot.tree.interaction_check)
         assert main.bot.get_command("ai") is main.bot.get_command("ask")
         assert main.bot.get_command("chat") is main.bot.get_command("ask")
 
         catalog = main.build_command_catalog(leaves)
         fishing = main.answer_help("how do I fish?", catalog)
         recall = main.answer_help("what does /recall do?", catalog)
-        assert "/fishing start" in fishing and "/fishing cast" in fishing
+        assert "/fish" in fishing and "/fishing start" not in fishing
         assert "Administrator-only recovery" in recall
 
         loaded = await main.bd_load_data()
