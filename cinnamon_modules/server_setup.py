@@ -287,6 +287,56 @@ async def dashboard_cmd(interaction: discord.Interaction):
 
 # --- Help + guided setup ------------------------------------------------------
 
+async def secure_log_channel(channel: discord.TextChannel) -> None:
+    """Ensure a managed log channel is private and Cinnamon can access it."""
+    guild = channel.guild
+    bot_member = guild.me
+    if bot_member is None:
+        raise RuntimeError("Cinnamon's guild member could not be resolved while securing a log channel.")
+
+    # Keep the channel private to the server's default role while explicitly
+    # allowing Cinnamon to view, write, embed, and read its own log messages.
+    await channel.set_permissions(
+        guild.default_role,
+        overwrite=discord.PermissionOverwrite(
+            view_channel=False,
+            send_messages=False,
+            read_message_history=False,
+        ),
+        reason="Keep Cinnamon's managed log channels private",
+    )
+    await channel.set_permissions(
+        bot_member,
+        overwrite=discord.PermissionOverwrite(
+            view_channel=True,
+            send_messages=True,
+            embed_links=True,
+            read_message_history=True,
+        ),
+        reason="Allow Cinnamon to write to its managed log channels",
+    )
+
+
+async def _send_admin_error_dm(user, command_name: str, error: Exception, context: str) -> bool:
+    """Best-effort private error notice; never let notification failure mask the command error."""
+    error_name = type(error).__name__
+    message = (
+        f"🐾 Cinnamon encountered an issue while running **{command_name}**.\n"
+        f"**Context:** {context[:500]}\n"
+        f"**Error type:** {error_name}\n"
+        "Check the Render logs for the full traceback. This notice does not include "
+        "tokens, credentials, or the full exception text."
+    )
+    try:
+        await user.send(message)
+        return True
+    except (discord.Forbidden, discord.HTTPException) as exc:
+        log.warning("Could not send %s error notice to user %s: %s", command_name, getattr(user, "id", "unknown"), type(exc).__name__)
+    except Exception:
+        log.exception("Unexpected failure while sending %s error notice", command_name)
+    return False
+
+
 async def _ensure_setup_channel(guild: discord.Guild, category: discord.CategoryChannel, name: str, topic: str):
     """Find or create one of Cinnamon's managed setup channels.
 
