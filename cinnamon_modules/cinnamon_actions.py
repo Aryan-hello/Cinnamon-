@@ -991,20 +991,31 @@ class _CABatchConfirm(discord.ui.View):
                             results.append(f"{index}. {target.display_name}: BLOCKED — {problem}")
                             break
                         try:
+                            reason = (
+                                f"Cinnamon confirmed batch; requester {actor.id}; "
+                                f"approver {interaction.user.id}; receipt {receipt}"
+                            )
                             if item.action == "roles.add":
                                 role = guild.get_role(item.target_role_id)
                                 if (not role or role.is_default() or role.managed
                                         or role >= me.top_role
                                         or (actor.id != guild.owner_id and role >= actor.top_role)):
                                     raise ActionValidationError("That role is no longer assignable through confirmation.")
-                                await target.add_roles(
-                                    role, reason=f"Cinnamon confirmed batch; requester {actor.id}; receipt {receipt}")
+                                await target.add_roles(role, reason=reason)
                                 outcome = "committed"
                                 results.append(f"{index}. Added **{role.name}** to {target.display_name}.")
+                            elif item.action == "moderation.kick":
+                                await target.kick(reason=reason)
+                                outcome = "committed"
+                                results.append(f"{index}. Kicked {target.display_name}.")
+                            elif item.action == "moderation.ban":
+                                await target.ban(reason=reason)
+                                outcome = "committed"
+                                results.append(f"{index}. Banned {target.display_name}.")
                             else:
                                 deadline = (_ca_datetime.datetime.now(_ca_datetime.timezone.utc)
                                             + _ca_datetime.timedelta(seconds=item.seconds))
-                                await target.timeout(deadline, reason=f"Cinnamon confirmed batch; requester {actor.id}; receipt {receipt}")
+                                await target.timeout(deadline, reason=reason)
                                 record["timeout_until"] = deadline.isoformat()
                                 outcome = "committed"
                                 results.append(f"{index}. Timed out {target.display_name} for {item.seconds//60}m {item.seconds%60}s.")
@@ -1771,7 +1782,7 @@ async def _ca_maybe_handle(message, clean_content):
             if role is not None
         }
         batch_risk = action_risk_level(proposals, role_permissions=batch_role_permissions)
-        if batch_risk == "low":
+        if batch_risk == "low" and not proposal.is_plan:
             if len(_CA_RECENT_SOURCES) >= 10000:
                 _CA_RECENT_SOURCES.pop(next(iter(_CA_RECENT_SOURCES)))
             _CA_RECENT_SOURCES[source] = now + SOURCE_MAX_AGE_SECONDS
@@ -1794,18 +1805,40 @@ async def _ca_maybe_handle(message, clean_content):
                                channel_id=message.channel.id,
                                context_update=context_update)
         summary = "\n".join(
-            f"• {_ca_action_label(item.action, item.seconds, item.amount, message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' and message.guild.get_role(item.target_role_id) else '')} — <@{item.target_user_id}>"
-            for item in proposals)
+            (
+                f"**Step {index}.** "
+                f"{_ca_action_label(item.action, item.seconds, item.amount, message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' and message.guild.get_role(item.target_role_id) else '')} "
+                f"→ **{target.display_name}** ({target.id})"
+                if proposal.is_plan else
+                f"• {_ca_action_label(item.action, item.seconds, item.amount, message.guild.get_role(item.target_role_id).name if item.action == 'roles.add' and message.guild.get_role(item.target_role_id) else '')} — <@{item.target_user_id}>"
+            )
+            for index, (item, target) in enumerate(zip(proposals, targets), 1))
         total_catnip = sum(item.amount for item in proposals
                            if item.action == "economy.add_catnip")
-        card = discord.Embed(title="🐈 Cinnamon · Review all requested actions",
-            description=(f"{summary}\n\n**Nothing happens until approval.** "
-                         "Each item will be checked again immediately before execution."),
+        card = discord.Embed(
+            title=("🐈 Cinnamon · Review action plan" if proposal.is_plan
+                   else "🐈 Cinnamon · Review all requested actions"),
+            description=(
+                (f"Plan ID: {gid}-{message.id}\n"
+                 f"Execution order: Steps run in the order shown and stop at the first failure.\n\n"
+                 f"{summary}\n\n"
+                 "**Nothing happens until approval.** Every target, permission and role hierarchy "
+                 "will be checked again immediately before its step runs. Completed steps are not "
+                 "silently rolled back if a later step fails.")
+                if proposal.is_plan else
+                (f"{summary}\n\n**Nothing happens until approval.** "
+                 "Each item will be checked again immediately before execution.")
+            ),
             color=0xD97732)
-        card.add_field(name="Actions", value=str(len(proposals)), inline=True)
+        card.add_field(name=("Plan steps" if proposal.is_plan else "Actions"),
+                       value=str(len(proposals)), inline=True)
         card.add_field(name="Affected members", value=str(len({item.target_user_id for item in proposals})), inline=True)
         if total_catnip:
             card.add_field(name="Total Catnip", value=f"{total_catnip:,}", inline=True)
+        if proposal.is_plan:
+            card.add_field(name="Failure handling",
+                           value="Stops on first failed step; completed steps remain recorded.",
+                           inline=False)
         card.add_field(name="Risk level", value=batch_risk.upper(), inline=True)
         card.add_field(name="Approval window", value="60 seconds · requester only", inline=True)
         if requires_strong_confirmation(proposals):
