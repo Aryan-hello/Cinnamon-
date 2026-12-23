@@ -511,7 +511,7 @@ def parse_action(text: str, *, requester_id: int, target_ids: Sequence[int],
         clean, requester_id=requester_id, role_ids=role_ids,
         role_names=role_names)
     if chained is not None:
-        return validate_proposal(chained)
+        return chained
     role_grant = re.fullmatch(
         rf"(?:add|give|grant|award)\s+(?:everyone|everybody|all(?:\s+members)?)\s+"
         rf"(?:in|with)\s+(?P<role><@&[0-9]{{15,22}}>|.+?)\s+(?:role\s+)?"
