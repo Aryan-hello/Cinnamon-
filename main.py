@@ -458,7 +458,7 @@ from pathlib import Path as _CINNAMON_PATH
 
 _CINNAMON_MODULE_DIR = _CINNAMON_PATH(__file__).resolve().parent / "cinnamon_modules"
 _CINNAMON_MODULES = (
-    "core_events.py",
+    "command_access.py",  # Shared role policy for prefix, slash and conversational command paths.\n    "core_events.py",
     "general_moderation.py",
     "dashboard_runtime.py",
     "moderation.py",
