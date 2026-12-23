@@ -433,10 +433,18 @@ def _shop_items(guild, state):
         "<div class='field' style='grid-column:1/-1'><label>Ingredients</label>"+ingredient_picker()+"</div>"
         "<div class='field' style='grid-column:1/-1'><label>Description</label><input name='description' maxlength='300'></div></div>"
     )
-    recipe_card = "<article class='card full'><h2>Create or edit a crafting recipe</h2><p class='muted'>Every ingredient must already exist in the item catalogue. Recipe output items are automatically marked craftable.</p>" + _form(gid, "shop_recipe_save", recipe_add, "Save recipe") + "</article>"
+    recipe_create_dialog = (
+        "<dialog class='shop-item-dialog' id='shop-recipe-create-dialog'><div class='shop-dialog-head'><div><span class='eyebrow'>NEW CRAFTING RECIPE</span><h2>Create recipe</h2></div><button type='button' class='shop-dialog-close' data-shop-close aria-label='Close editor'>×</button></div>"
+        "<div class='shop-dialog-body'><p class='muted'>Every ingredient must already exist in the item catalogue. Recipe output items are automatically marked craftable.</p>" + _form(gid, "shop_recipe_save", recipe_add, "Save recipe") + "</div></dialog>"
+    )
+    recipe_card = (
+        "<button type='button' class='shop-product-tile shop-create-tile shop-recipe-card' data-shop-open='shop-recipe-create-dialog'><span class='shop-product-icon'>＋</span><span class='shop-product-name'>CREATE RECIPE</span><span class='shop-product-edit'>Add a crafting recipe</span></button>"
+        + recipe_create_dialog
+    )
     recipe_grid = "<div class='shop-recipe-grid'>" + ("".join(recipe_rows) or "<article class='card shop-recipe-card'><p class='muted'>No active recipes.</p></article>") + "</div>"
 
     box_cards = []
+    box_dialogs = []
     for tier, cfg in tiers.items():
         custom = box_root.get(f"{gid}:{tier}", {}) if isinstance(box_root, dict) else {}
         disabled_items = set(str(x) for x in custom.get("disabled_items", []))
@@ -488,7 +496,13 @@ def _shop_items(guild, state):
                     "</div></div>")
             add_fields = f"<input type='hidden' name='tier' value='{_esc(tier)}'><input type='hidden' name='pool_kind' value='{kind}'><div class='field'><label>Add existing item to {label.lower()}</label><select name='item_id' required>{item_options}</select></div><div class='field'><label>Reward weight</label><input name='weight' type='number' min='1' max='1000000' value='1' required></div>"
             pool_forms.append("<div class='card half'><h3>" + label + "</h3>" + ("".join(rows) or "<p class='muted'>No active rewards in this pool.</p>") + _form(gid, "shop_box_reward_add", add_fields, "Add reward") + "</div>")
-        box_cards.append("<article class='card full'><h2>" + _esc(cfg.get("emoji","📦")) + " " + _esc(cfg.get("label",tier.title())) + " Mystery Box</h2><p class='muted'>" + _esc(distribution_label) + ": set any weight to zero to disable that outcome. At least one outcome weight must remain above zero. Item weights are relative within their reward pool.</p>" + distribution_form + "<div class='grid'>" + "".join(pool_forms) + "</div></article>")
+        box_dialog_id = "shop-box-edit-" + re.sub(r"[^a-zA-Z0-9_-]", "-", str(tier))
+        box_cards.append(
+            "<button type='button' class='shop-product-tile shop-box-card' data-shop-open='" + _esc(box_dialog_id) + "'><span class='shop-product-icon'>" + _esc(cfg.get("emoji","📦")) + "</span><span class='shop-product-name'>" + _esc(cfg.get("label",tier.title())) + " Mystery Box</span><span class='shop-product-edit'>Edit rewards & weights</span></button>"
+        )
+        box_dialogs.append(
+            "<dialog class='shop-item-dialog' id='" + _esc(box_dialog_id) + "'><div class='shop-dialog-head'><div><span class='eyebrow'>MYSTERY BOX EDITOR</span><h2>" + _esc(cfg.get("label",tier.title())) + " Mystery Box</h2></div><button type='button' class='shop-dialog-close' data-shop-close aria-label='Close editor'>×</button></div><div class='shop-dialog-body'><p class='muted'>" + _esc(distribution_label) + ": set any weight to zero to disable that outcome. At least one outcome weight must remain above zero. Item weights are relative within their reward pool.</p>" + distribution_form + "<div class='grid'>" + "".join(pool_forms) + "</div></div></dialog>"
+        )
 
     audit_rows = advanced.get("shop_item_audit_v1", {}).get(str(gid), []) if isinstance(advanced, dict) else []
     audit_html = "".join(
@@ -511,7 +525,7 @@ def _shop_items(guild, state):
         "<div class='grid'><article class='card full'><h2>Dedicated change log</h2><p class='muted'>Current destination: " +
         _esc(channel.mention if channel else "Not configured") + "</p>" + channel_form + "</article>"
         + restore_card + shop_editor_ui + recipe_card + "<article class='card full'><h2>Active crafting recipes</h2></article>" + recipe_grid + "".join(recipe_dialogs)
-        + "".join(box_cards) + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
+        + "".join(box_cards) + "".join(box_dialogs) + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
     )
 
 
