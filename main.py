@@ -526,6 +526,10 @@ for _cinnamon_module in _CINNAMON_MODULES:
 
 del _cinnamon_module
 
+# Later feature modules must not shadow the core Discord audit logger.
+if callable(globals().get("_CINNAMON_CORE_SEND_LOG")):
+    send_log = _CINNAMON_CORE_SEND_LOG
+
 # A missing optional audit logger must never crash setup or command handlers.
 # core_events.py normally defines the full logger; this fallback keeps the
 # runtime operational and makes the degraded logging state visible in Render.
