@@ -122,14 +122,14 @@ class ActionRecognitionTests(unittest.TestCase):
         self.assertEqual(chained, ActionBatch((
             ActionProposal("economy.add_catnip", MEMBER, amount=2000),
             ActionProposal("moderation.timeout", OTHER, seconds=60),
-        )))
+        ), is_plan=True))
         destructive = self.parse(
             f"add 2k to <@{MEMBER}> and ban <@{OTHER}>",
             mentions=[MEMBER, OTHER])
         self.assertEqual(destructive, ActionBatch((
             ActionProposal("economy.add_catnip", MEMBER, amount=2000),
             ActionProposal("moderation.ban", OTHER),
-        )))
+        ), is_plan=True))
         self.assertEqual(action_risk_level(destructive), "high")
         self.assertTrue(any(requires_confirmation(item) for item in destructive.actions))
 
@@ -142,7 +142,7 @@ class ActionRecognitionTests(unittest.TestCase):
         self.assertEqual(parsed, ActionBatch((
             ActionProposal("roles.add", MEMBER, target_role_id=role_id),
             ActionProposal("economy.add_catnip", OTHER, amount=2000),
-        )))
+        ), is_plan=True))
 
     def test_chained_requests_are_bounded_and_reject_ambiguous_targets(self):
         text = " and ".join(
