@@ -50,6 +50,11 @@ async def check_runtime():
     import main
     from cinnamon_modules.brain_actions import ACTION_REGISTRY
 
+    assert callable(main._CINNAMON_CORE_SEND_LOG), "Core Discord logger was not captured"
+    assert callable(main.audit_event), "External audit storage module did not load"
+    assert main._original_send_log is main._CINNAMON_CORE_SEND_LOG, "Audit wrapper is not using the core logger"
+    assert main.send_log.__name__ == "send_log", "Audit wrapper did not replace the fallback logger"
+
     try:
         assert "cinnamon_dashboard" in main.flask_app.blueprints, "Dashboard failed to attach"
         assert main.flask_app.secret_key == "offline-startup-session-secret"
