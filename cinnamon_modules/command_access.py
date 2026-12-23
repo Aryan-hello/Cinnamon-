@@ -124,7 +124,7 @@ async def _cca_slash_check(tree, interaction):
 # original Discord permission requirement remains in force. Bot permissions
 # and role hierarchy are checked by the underlying command implementation.
 def _cca_has_required_permissions(member, required):
-    permissions = getattr(member, "guild_permissions", None)
+    permissions = getattr(member, "guild_permissions", member)
     if permissions is None:
         return False
     return all(bool(getattr(permissions, name, False)) == bool(value)
@@ -140,7 +140,7 @@ def _cca_app_permissions_check(**required):
             decision = cinnamon_command_access_decision(interaction.user, slot)
             if decision is not None:
                 return bool(decision)
-            return _cca_has_required_permissions(interaction.user, required)
+            return _cca_has_required_permissions(getattr(interaction, "permissions", interaction.user), required)
         return app_commands.check(predicate)(command)
     return decorator
 
