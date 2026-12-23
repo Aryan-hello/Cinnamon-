@@ -1029,8 +1029,10 @@ async def _change_catnip_prefix(ctx, member, amount, add):
     except discord.HTTPException:
         return await ctx.reply("I couldn't verify your current permissions. Try again shortly.",
                                mention_author=False, allowed_mentions=discord.AllowedMentions.none())
-    if actor.id != ctx.guild.owner_id and not actor.guild_permissions.administrator:
-        return await ctx.reply("⛔ This needs the server owner or an Administrator.",
+    access = globals().get("cinnamon_command_access_decision")
+    role_allowed = access(actor, "catnip_adjust") is True if callable(access) else False
+    if not role_allowed and actor.id != ctx.guild.owner_id and not actor.guild_permissions.administrator:
+        return await ctx.reply("⛔ This needs an allowed Cinnamon Catnip Add / Remove role or an Administrator.",
                                mention_author=False, allowed_mentions=discord.AllowedMentions.none())
     result = await _ca_adjust_catnip(ctx.guild.id, actor.id, member.id, amount, add,
                                     f"prefix:{ctx.message.id}")
