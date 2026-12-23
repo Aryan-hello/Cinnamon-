@@ -5,15 +5,21 @@ one Discord bot and one process; this file is not a separate bot.
 Do not run this file directly.
 """
 
-def _hangry_runner_allowed(interaction: discord.Interaction) -> bool:
-    """Allow a configured Cinnamon runner role or established game managers."""
+def _hg_role_access(member) -> bool:
     access = globals().get("cinnamon_command_access_decision")
     if callable(access):
-        decision = access(interaction.user, "hangry_games")
+        decision = access(member, "hangry_games")
         if decision is not None:
             return bool(decision)
+    legacy = globals().get("cinnamon_role_has")
+    return bool(callable(legacy) and legacy(member, "hangry_runner"))
+
+
+def _hangry_runner_allowed(interaction: discord.Interaction) -> bool:
+    """Allow a configured Cinnamon runner role or established game managers."""
     permissions = interaction.user.guild_permissions
-    return bool(permissions.administrator or permissions.manage_messages or permissions.moderate_members)
+    return bool(_hg_role_access(interaction.user) or permissions.administrator
+                or permissions.manage_messages or permissions.moderate_members)
 
 
 def _hg_decode_scheduled(raw) -> dict:
@@ -194,9 +200,8 @@ class HGLobbyView(discord.ui.View):
         if getattr(self, "auto_managed", False):
             return await cinnamon_send(interaction, "🐈 I start this one myself after 2 minutes!", ephemeral=True)
         perms = interaction.user.guild_permissions
-        access = globals().get("cinnamon_command_access_decision")
-        decision = access(interaction.user, "hangry_games") if callable(access) else None
-        if decision is False or (decision is not True and not (perms.manage_messages or perms.moderate_members or perms.administrator)):
+        decision = _hg_role_access(interaction.user)
+        if not (decision or perms.manage_messages or perms.moderate_members or perms.administrator):
             return await cinnamon_send(interaction, "Need an allowed Cinnamon Hangry Games role or the existing game-management permission to start.", ephemeral=True)
         if len(self.players) < 2:
             return await cinnamon_send(interaction, "Need at least 2 players.", ephemeral=True)
@@ -242,9 +247,8 @@ class HGRematchView(discord.ui.View):
 
     @discord.ui.button(label="Rematch 🔁", style=discord.ButtonStyle.primary)
     async def rematch(self, interaction: discord.Interaction, _: discord.ui.Button):
-        access = globals().get("cinnamon_command_access_decision")
-        decision = access(interaction.user, "hangry_games") if callable(access) else None
-        if interaction.user.id != self.host.id and (decision is False or (decision is not True and not interaction.user.guild_permissions.manage_messages)):
+        decision = _hg_role_access(interaction.user)
+        if interaction.user.id != self.host.id and not (decision or interaction.user.guild_permissions.manage_messages):
             return await cinnamon_send(interaction, "Only the host or an allowed Cinnamon Hangry Games role can start a rematch.", ephemeral=True)
         if self.cog._busy(interaction.channel.id):
             return await cinnamon_send(interaction, "A game's already running here!", ephemeral=True)
@@ -325,8 +329,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
 
     @staticmethod
     def _budget_limit(member):
-        access = globals().get("cinnamon_command_access_decision")
-        if callable(access) and access(member, "hangry_games") is True:
+        if _hg_role_access(member):
             return 20000
         permissions = member.guild_permissions
         if permissions.administrator:
@@ -775,8 +778,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
                                            delay_seconds: int = 600) -> str:
         guild, channel, actor = message.guild, message.channel, message.author
         permissions = actor.guild_permissions
-        access = globals().get("cinnamon_command_access_decision")
-        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        role_allowed = _hg_role_access(actor)
         if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
             return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
