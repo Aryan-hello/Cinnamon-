@@ -103,14 +103,33 @@ def friendship_state(g,u):
     friendship_data[k]=st; return st
 
 async def friendship_add(g,u,points,reason):
-    if not g or not u or not points: return
-    st=friendship_state(g,u); before=st["level"]; st["points"]+=int(points); st["level"]=friendship_level(st["points"])
-    st["history"].append({"points":int(points),"reason":str(reason),"at":cinnamon_now().isoformat()}); st["history"]=st["history"][-100:]
+    if not g or not u or not points: return False
+    key=_achievement_key(g,u)
+    had_state=key in friendship_data
+    old_state=_ach_copy.deepcopy(friendship_data.get(key))
+    try:
+        amount=int(points)
+        if amount <= 0: return False
+        st=friendship_state(g,u); before=st["level"]
+        st["points"]+=amount; st["level"]=friendship_level(st["points"])
+        st["history"].append({"points":amount,"reason":str(reason),"at":cinnamon_now().isoformat()})
+        st["history"]=st["history"][-100:]
+        saved=await bd_save_data()
+    except Exception:
+        saved=False
+        before=None
+        st=None
+    if not saved:
+        if had_state: friendship_data[key]=old_state
+        else: friendship_data.pop(key,None)
+        return False
     if st["level"]!=before:
-        await achievement_log(g,"🐾 Cinnamon Friendship Level Up",[("User",f"<@{u}>"),("Level",st["level"]),("Friendship XP",f"{st['points']:,}")])
-        await send_log(g, title="🐾 Cinnamon Friendship Level Up", category="friendship", fields=[("User",f"<@{u}> ({u})"),("Level",str(st["level"])),("Friendship XP",f"{st['points']:,}"),("Reason",reason)])
-    if st["level"]!=before:
-        await bd_save_data()
+        try:
+            await achievement_log(g,"🐾 Cinnamon Friendship Level Up",[("User",f"<@{u}>"),("Level",st["level"]),("Friendship XP",f"{st['points']:,}")])
+            await send_log(g, title="🐾 Cinnamon Friendship Level Up", category="friendship", fields=[("User",f"<@{u}> ({u})"),("Level",str(st["level"])),("Friendship XP",f"{st['points']:,}"),("Reason",reason)])
+        except Exception:
+            pass
+    return True
 
 RARITY_ORDER = {"Common": 1, "Uncommon": 2, "Rare": 3, "Epic": 4, "Legendary": 5, "Secret": 6}
 def achievement_rarity(aid, a):
@@ -652,15 +671,26 @@ async def achievement_showcase_set_cmd(interaction, slot1:str=None, slot2:str=No
         if found not in chosen: chosen.append(found)
     if errors:
         return await cinnamon_send(interaction, "❌ I couldn't use: " + ", ".join(errors) + ". Only achievements you have unlocked can be showcased.",ephemeral=True)
+    old_showcase=list(s.get("showcase",[]))
     s["showcase"]=chosen
-    await bd_save_data()
+    try: saved=await bd_save_data()
+    except Exception: saved=False
+    if not saved:
+        s["showcase"]=old_showcase
+        return await cinnamon_send(interaction, "⚠️ Couldn't save the showcase. Your previous showcase is unchanged.",ephemeral=True)
     await cinnamon_send(interaction, f"🏆 Showcase updated with **{len(chosen)}** achievement(s).",ephemeral=True)
 
 @achievement_group.command(name="showcase-clear",description="Clear your achievement showcase")
 @app_commands.guild_only()
 async def achievement_showcase_clear_cmd(interaction):
-    _state(interaction.guild.id,interaction.user.id)["showcase"]=[]
-    await bd_save_data()
+    state=_state(interaction.guild.id,interaction.user.id)
+    old_showcase=list(state.get("showcase",[]))
+    state["showcase"]=[]
+    try: saved=await bd_save_data()
+    except Exception: saved=False
+    if not saved:
+        state["showcase"]=old_showcase
+        return await cinnamon_send(interaction, "⚠️ Couldn't save the change. Your previous showcase is unchanged.",ephemeral=True)
     await cinnamon_send(interaction, "🧹 Your achievement showcase is now empty.",ephemeral=True)
 
 @achievement_group.command(name="secret",description="View secret achievements you have discovered")
@@ -701,9 +731,22 @@ async def achievement_leaderboard_cmd(interaction, page:int=1):
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
 async def achievement_setup_cmd(interaction, channel:discord.TextChannel|None=None):
-    cfg=achievement_config.setdefault(interaction.guild.id,{})
-    if channel: cfg["log_channel"]=channel.id; category_log_channels.setdefault(interaction.guild.id,{})["achievements"]=channel.id
-    cfg["enabled"]=True; await bd_save_data()
+    guild_id=interaction.guild.id
+    had_cfg=guild_id in achievement_config
+    old_cfg=_ach_copy.deepcopy(achievement_config.get(guild_id))
+    had_log_cfg=guild_id in category_log_channels
+    old_log_cfg=_ach_copy.deepcopy(category_log_channels.get(guild_id))
+    cfg=achievement_config.setdefault(guild_id,{})
+    if channel: cfg["log_channel"]=channel.id; category_log_channels.setdefault(guild_id,{})["achievements"]=channel.id
+    cfg["enabled"]=True
+    try: saved=await bd_save_data()
+    except Exception: saved=False
+    if not saved:
+        if had_cfg: achievement_config[guild_id]=old_cfg
+        else: achievement_config.pop(guild_id,None)
+        if had_log_cfg: category_log_channels[guild_id]=old_log_cfg
+        else: category_log_channels.pop(guild_id,None)
+        return await cinnamon_send(interaction, "⚠️ Couldn't save achievement settings. The previous configuration is unchanged.",ephemeral=True)
     await cinnamon_send(interaction, f"✅ Achievement system enabled. Logs: {channel.mention if channel else ('<#'+str(cfg.get('log_channel'))+'>' if cfg.get('log_channel') else 'not configured')}.",ephemeral=True)
 
 @achievement_group.command(name="setup-status",description="Admin: show achievement system status")
