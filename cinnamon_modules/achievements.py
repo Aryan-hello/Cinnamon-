@@ -97,7 +97,7 @@ def friendship_level(points):
     return current
 
 def friendship_state(g,u):
-    k=_key(g,u); st=friendship_data.get(k)
+    k=_achievement_key(g,u); st=friendship_data.get(k)
     if not isinstance(st,dict): st={}
     st.setdefault("points",0); st.setdefault("history",[]); st["level"]=friendship_level(st["points"])
     friendship_data[k]=st; return st
@@ -135,9 +135,9 @@ first_interaction_claimed = False
 # guild_id -> {achievement_id: role_id}. Must exist before the save/load wrappers below run.
 achievement_role_overrides = {}
 
-def _key(g,u): return (int(g),int(u))
+def _achievement_key(g,u): return (int(g),int(u))
 def _state(g,u):
-    k=_key(g,u); s=achievement_data.get(k)
+    k=_achievement_key(g,u); s=achievement_data.get(k)
     if not isinstance(s,dict): s={}
     s.setdefault("stats",{}); s.setdefault("unlocked",[]); s.setdefault("secret_unlocked",[]); s.setdefault("points",0); s.setdefault("showcase",[])
     s["stats"].setdefault("distinct_interactions",[]); s["stats"].setdefault("interaction_days",[]); s["stats"].setdefault("daily_unlock_dates",{}); s["stats"].setdefault("poll_ids",[])
@@ -250,7 +250,7 @@ async def _unlock(g,u,aid,secret=False,reason=""):
         s=_state(g,u)
         if aid in s[key] or aid in s["unlocked"] or aid in s["secret_unlocked"]:
             return False
-        state_key=_key(g,u)
+        state_key=_achievement_key(g,u)
         old_state=_ach_copy.deepcopy(s)
         balance_key=(int(g),int(u))
         had_balance=balance_key in economy_balances
@@ -736,7 +736,7 @@ async def _unlock_custom_admin(g,u):
         s=_state(g,u)
         if "admin_favourite" in s["unlocked"] or "admin_favourite" in s["secret_unlocked"]:
             return False
-        state_key=_key(g,u); old_state=_ach_copy.deepcopy(s)
+        state_key=_achievement_key(g,u); old_state=_ach_copy.deepcopy(s)
         balance_key=(int(g),int(u)); had_balance=balance_key in economy_balances
         old_balance=economy_balances.get(balance_key); had_xp=balance_key in xp_data
         old_xp=xp_data.get(balance_key); a=ADMIN_ACHIEVEMENT
@@ -789,7 +789,7 @@ async def achievement_revoke_cmd(interaction, member:discord.Member, achievement
         try: saved=await bd_save_data()
         except Exception: saved=False
         if not saved:
-            achievement_data[_key(interaction.guild.id,member.id)]=before
+            achievement_data[_achievement_key(interaction.guild.id,member.id)]=before
             return await cinnamon_send(interaction, "⚠️ Couldn't save the revocation; the achievement remains unlocked.",ephemeral=True)
     await cinnamon_send(interaction, "✅ Achievement revoked. Previously paid Catnip/XP was not removed.",ephemeral=True)
 
