@@ -53,5 +53,12 @@ class CommunityInteractionTests(unittest.TestCase):
         self.assertNotIn("wildlands_", self.source)
 
 
+    def test_achievement_state_key_helper_has_a_unique_name(self):
+        source = (ROOT / "cinnamon_modules" / "achievements.py").read_text(encoding="utf-8")
+        self.assertIn("def _achievement_key(g, u):", source)
+        self.assertNotIn("def _key(", source)
+        self.assertNotIn("_key(g,u)", source)
+
+
 if __name__ == "__main__":
     unittest.main()
