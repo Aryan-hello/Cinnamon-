@@ -301,7 +301,7 @@ async def _community_interactions_restore():
         return
     _CI_VIEWS_READY = True
     # Poll controls are owned and restored by levels_games.PollView.
-    # Do not register a second, nonexistent CommunityPollView here.
+    # Do not register a second poll view here.
     if not _community_event_reminders.is_running():
         _community_event_reminders.start()
     try:
