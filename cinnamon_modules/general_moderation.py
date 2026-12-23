@@ -430,11 +430,16 @@ def _temp_role_actor_can_manage(interaction, role):
     guild = interaction.guild
     actor = interaction.user
     me = guild.me
-    if not actor.guild_permissions.manage_roles:
-        return False, "Manage Roles permission is required."
+    access = globals().get("cinnamon_command_access_decision")
+    role_decision = access(actor, "role_changes") if callable(access) else None
+    if role_decision is False:
+        return False, "You don't have a Cinnamon Role Changes role."
+    role_allowed = role_decision is True
+    if not role_allowed and not actor.guild_permissions.manage_roles:
+        return False, "Manage Roles permission or an allowed Cinnamon Role Changes role is required."
     if role.is_default() or role.managed:
         return False, "The @everyone and integration-managed roles cannot be assigned temporarily."
-    if actor.id != guild.owner_id and role >= actor.top_role:
+    if not role_allowed and actor.id != guild.owner_id and role >= actor.top_role:
         return False, "Your highest role must be above the role you want to manage."
     if not me.guild_permissions.manage_roles:
         return False, "Cinnamon needs Manage Roles permission."
