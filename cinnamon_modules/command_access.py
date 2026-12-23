@@ -37,7 +37,7 @@ def cinnamon_command_access_slot(command_name):
         t in tokens for t in ("addcatnip", "removecatnip", "grantcatnip", "takecatnip")
     ):
         return "catnip_adjust"
-    if any(t in tokens for t in ("role", "roles", "reactionrole", "autorole")):
+    if any(t in tokens for t in ("role", "roles", "temprole", "levelrole", "rolebonus", "roleincome", "reactionrole", "autorole")):
         return "role_changes"
     if any(t in tokens for t in ("moderation", "moderate", "mod", "ban", "kick", "timeout", "warn", "purge", "mute", "unmute")):
         return "moderation"
