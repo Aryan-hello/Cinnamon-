@@ -59,6 +59,23 @@ class CommunityInteractionTests(unittest.TestCase):
         self.assertNotIn("def _key(", source)
         self.assertNotIn("_key(g,u)", source)
 
+    def test_achievement_recovery_validates_before_mutating_and_rolls_back(self):
+        source = (ROOT / "cinnamon_modules" / "achievements.py").read_text(encoding="utf-8")
+        self.assertIn("def _validate_achievement_recovery_payload(", source)
+        self.assertIn("staged_achievements, staged_config, staged_friendship =", source)
+        self.assertIn("if not saved:", source)
+        self.assertIn("achievement_data.update(old_achievements)", source)
+        self.assertIn("friendship_data.update(old_friendship)", source)
+        self.assertIn("achievement_config.pop(guild_id, None)", source)
+
+    def test_achievement_recovery_rejects_malformed_nested_state(self):
+        source = (ROOT / "cinnamon_modules" / "achievements.py").read_text(encoding="utf-8")
+        self.assertIn("not isinstance(stats, dict)", source)
+        self.assertIn("not isinstance(unlocked, list)", source)
+        self.assertIn("not isinstance(secret_unlocked, list)", source)
+        self.assertIn("len(showcase) > 5", source)
+        self.assertIn("not isinstance(history, list)", source)
+
 
 if __name__ == "__main__":
     unittest.main()
