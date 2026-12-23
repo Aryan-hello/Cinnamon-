@@ -906,8 +906,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
     async def cancel_from_chat(self, message: discord.Message) -> str:
         actor, guild, channel = message.author, message.guild, message.channel
         permissions = actor.guild_permissions
-        access = globals().get("cinnamon_command_access_decision")
-        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        role_allowed = _hg_role_access(actor)
         if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
             return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
@@ -960,8 +959,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
     async def set_lobby_prize_from_chat(self, message: discord.Message, amount: int) -> str:
         actor, guild, channel = message.author, message.guild, message.channel
         permissions = actor.guild_permissions
-        access = globals().get("cinnamon_command_access_decision")
-        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        role_allowed = _hg_role_access(actor)
         if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
             return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
@@ -992,8 +990,7 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
         """Run the existing role-based Hangry Games flow from a trusted chat request."""
         guild, channel, actor = message.guild, message.channel, message.author
         permissions = actor.guild_permissions
-        access = globals().get("cinnamon_command_access_decision")
-        role_allowed = access(actor, "hangry_games") is True if callable(access) else False
+        role_allowed = _hg_role_access(actor)
         if not (role_allowed or permissions.administrator or permissions.manage_messages
                 or permissions.moderate_members):
             return "You need an allowed Cinnamon Hangry Games role or the existing Discord moderation permission."
