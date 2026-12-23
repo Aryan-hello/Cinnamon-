@@ -316,7 +316,7 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
             return "That member is protected from this action."
         if target.guild_permissions.administrator or target.guild_permissions.moderate_members:
             return "Cinnamon won't apply conversational punishments to staff."
-        if actor.id != guild.owner_id and target.top_role >= actor.top_role:
+        if not actor_policy_allowed and actor.id != guild.owner_id and target.top_role >= actor.top_role:
             return "You cannot moderate someone with an equal or higher role."
         if target.top_role >= me.top_role:
             return "Move Cinnamon's role above the target before trying this."
