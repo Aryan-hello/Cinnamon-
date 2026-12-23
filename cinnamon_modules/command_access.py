@@ -56,6 +56,24 @@ def cinnamon_command_access_slot(command_name):
     return "general_commands"
 
 
+def _cca_legacy_role_access(member, slot):
+    """Preserve pre-existing feature-role mappings when a new slot is unset."""
+    legacy = {
+        "economy_changes": ("economy_admin",),
+        "role_changes": (),
+        "moderation": ("moderator",),
+        "giveaways": ("giveaway_creator",),
+        "hangry_games": ("hangry_runner",),
+        "ticket_management": ("ticket_staff", "ticket_admin", "shop_manager"),
+        "quest_management": ("quest_manager",),
+        "event_management": ("event_manager",),
+        "catnip_adjust": (),  # Intentionally never inherited from Economy Administrator.
+        "general_commands": (),
+    }.get(slot, ())
+    checker = globals().get("cinnamon_role_has")
+    return bool(callable(checker) and any(checker(member, category) for category in legacy))
+
+
 def _cca_config(guild_id):
     state = globals().get("advanced_features_data", {})
     root = (state or {}).get("cinnamon_role_permissions_v1", {}) or {}
@@ -91,6 +109,8 @@ async def _cca_prefix_check(ctx):
     if decision is False:
         await ctx.send("You don't have a Cinnamon role assigned to use this command.")
         return False
+    if decision is None and _cca_legacy_role_access(ctx.author, slot):
+        return True
     return True
 
 
@@ -116,6 +136,8 @@ async def _cca_slash_check(tree, interaction):
         else:
             await interaction.response.send_message(message, ephemeral=True)
         return False
+    if decision is None and _cca_legacy_role_access(interaction.user, slot):
+        return True
     return True
 
 
@@ -140,6 +162,8 @@ def _cca_app_permissions_check(**required):
             decision = cinnamon_command_access_decision(interaction.user, slot)
             if decision is not None:
                 return bool(decision)
+            if _cca_legacy_role_access(interaction.user, slot):
+                return True
             return _cca_has_required_permissions(getattr(interaction, "permissions", interaction.user), required)
         return app_commands.check(predicate)(command)
     return decorator
@@ -154,6 +178,8 @@ def _cca_prefix_permissions_check(**required):
             decision = cinnamon_command_access_decision(ctx.author, slot)
             if decision is not None:
                 return bool(decision)
+            if _cca_legacy_role_access(ctx.author, slot):
+                return True
             return _cca_has_required_permissions(ctx.author, required)
         return commands.check(predicate)(command)
     return decorator
