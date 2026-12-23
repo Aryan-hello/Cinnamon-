@@ -41,7 +41,7 @@ antiraid_group = app_commands.Group(name="antiraid", description="Configure join
 @app_commands.describe(threshold="Alert if this many joins happen...", window_seconds="...within this many seconds")
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.guild_only()
-async def antiraid_enable(interaction: discord.Interaction, threshold: int = 5, window_seconds: int = 10):
+async def antiraid_enable(interaction: discord.Interaction, threshold: app_commands.Range[int, 2, 20] = 5, window_seconds: app_commands.Range[int, 5, 120] = 10):
     cfg = get_antiraid(interaction.guild.id)
     cfg.update({"enabled": True, "threshold": threshold, "window": window_seconds})
     await bd_save_data()
@@ -212,6 +212,7 @@ categorylogs_group = app_commands.Group(name="categorylogs", description="Config
 @categorylogs_group.command(name="set", description="Set a category's log channel")
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
+@app_commands.checks.bot_has_permissions(manage_channels=True)
 @app_commands.describe(category="Which Cinnamon category to log", channel="Text channel receiving its logs")
 @app_commands.choices(category=[
     app_commands.Choice(name="Moderation", value="moderation"),
@@ -228,8 +229,10 @@ categorylogs_group = app_commands.Group(name="categorylogs", description="Config
     app_commands.Choice(name="General utilities", value="general"), app_commands.Choice(name="Dashboard audit trail", value="dashboard"),
 ])
 async def categorylogs_set(interaction: discord.Interaction, category: app_commands.Choice[str], channel: discord.TextChannel):
-    category_log_channels.setdefault(interaction.guild.id, {})[category.value] = channel.id
+    # Secure the destination before changing the active route. If Discord rejects
+    # the permission update, the previous logging destination remains intact.
     await secure_log_channel(channel)
+    category_log_channels.setdefault(interaction.guild.id, {})[category.value] = channel.id
     if category.value == "economy":
         economy_log_channels[interaction.guild.id] = channel.id
     if category.value == "moderation":
@@ -286,6 +289,56 @@ async def dashboard_cmd(interaction: discord.Interaction):
 
 
 # --- Help + guided setup ------------------------------------------------------
+
+async def secure_log_channel(channel: discord.TextChannel) -> None:
+    """Ensure a managed log channel is private and Cinnamon can access it."""
+    guild = channel.guild
+    bot_member = guild.me
+    if bot_member is None:
+        raise RuntimeError("Cinnamon's guild member could not be resolved while securing a log channel.")
+
+    # Keep the channel private to the server's default role while explicitly
+    # allowing Cinnamon to view, write, embed, and read its own log messages.
+    await channel.set_permissions(
+        guild.default_role,
+        overwrite=discord.PermissionOverwrite(
+            view_channel=False,
+            send_messages=False,
+            read_message_history=False,
+        ),
+        reason="Keep Cinnamon's managed log channels private",
+    )
+    await channel.set_permissions(
+        bot_member,
+        overwrite=discord.PermissionOverwrite(
+            view_channel=True,
+            send_messages=True,
+            embed_links=True,
+            read_message_history=True,
+        ),
+        reason="Allow Cinnamon to write to its managed log channels",
+    )
+
+
+async def _send_admin_error_dm(user, command_name: str, error: Exception, context: str) -> bool:
+    """Best-effort private error notice; never let notification failure mask the command error."""
+    error_name = type(error).__name__
+    message = (
+        f"🐾 Cinnamon encountered an issue while running **{command_name}**.\n"
+        f"**Context:** {context[:500]}\n"
+        f"**Error type:** {error_name}\n"
+        "Check the Render logs for the full traceback. This notice does not include "
+        "tokens, credentials, or the full exception text."
+    )
+    try:
+        await user.send(message)
+        return True
+    except (discord.Forbidden, discord.HTTPException) as exc:
+        log.warning("Could not send %s error notice to user %s: %s", command_name, getattr(user, "id", "unknown"), type(exc).__name__)
+    except Exception:
+        log.exception("Unexpected failure while sending %s error notice", command_name)
+    return False
+
 
 async def _ensure_setup_channel(guild: discord.Guild, category: discord.CategoryChannel, name: str, topic: str):
     """Find or create one of Cinnamon's managed setup channels.
@@ -363,9 +416,11 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
     if hangry_games_channel is not None and hangry_games_channel.guild.id != guild.id:
         return await interaction.response.send_message("🐈 Choose a channel in this server.", ephemeral=True)
     user_perms = interaction.user.guild_permissions
-    if not user_perms.administrator:
+    access = globals().get("cinnamon_command_access_decision")
+    role_decision = access(interaction.user, "general_commands") if callable(access) else None
+    if role_decision is False or (role_decision is not True and not user_perms.administrator):
         return await interaction.response.send_message(
-            "🐾 You need **Administrator** to run `/setup`.",
+            "🐾 You need an allowed **General Commands** role or **Administrator** to run `/setup`.",
             ephemeral=True,
         )
     me = guild.me
