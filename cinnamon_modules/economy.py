@@ -595,10 +595,11 @@ async def economy_inventory_cmd(interaction: discord.Interaction, member: discor
 
 @economy_group.command(name="diagnose", description="Check economy data consistency (administrator)")
 @app_commands.guild_only()
-@app_commands.default_permissions(administrator=True)
 async def economy_diagnose_cmd(interaction: discord.Interaction, member: discord.Member | None = None):
-    if not interaction.user.guild_permissions.administrator:
-        return await interaction.response.send_message("Administrator permission is required.", ephemeral=True)
+    access = globals().get("cinnamon_command_access_decision")
+    decision = access(interaction.user, "economy_changes") if callable(access) else None
+    if decision is not True and not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("Administrator permission or an allowed Cinnamon Economy Changes role is required.", ephemeral=True)
     target = member or interaction.user
     key = economy_key(interaction.guild.id, target.id)
     stored = economy_balances.get(key)
