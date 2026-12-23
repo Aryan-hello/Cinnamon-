@@ -1846,7 +1846,25 @@ def _roles_setup(guild,state):
     cards=[]
     for key,label,desc in categories:
         cards.append("<article class='card half'><h3>"+_esc(label)+"</h3><p class='muted'>"+_esc(desc)+"</p>"+_role_multi_select(guild,"role_"+key,config.get(key,[]))+"</article>")
-    content="<p class='muted'>Select one or more roles per permission category. A member with any selected role receives that category's permission. Discord Administrators retain the universal override.</p>"+"".join(cards)
+    access_slots=[
+        ("catnip_adjust","Catnip Add / Remove","High-impact Catnip balance changes. This is deliberately separate from ordinary economy changes."),
+        ("economy_changes","Economy Changes","Shop, trading, marketplace and economy configuration. Does not include Catnip Add / Remove."),
+        ("role_changes","Role Changes","Role assignment and role-management commands."),
+        ("moderation","Moderation","Warnings, timeouts, kicks, bans and moderation settings."),
+        ("giveaways","Giveaway Management","Create, edit, end and reroll giveaways."),
+        ("hangry_games","Hangry Games Management","Start, schedule and manage Hangry Games."),
+        ("ticket_management","Ticket Management","Ticket staff and ticket configuration actions."),
+        ("quest_management","Quest Management","Quest and challenge administration."),
+        ("event_management","Event Management","Server events, polls and event configuration."),
+        ("general_commands","General Commands","Other Cinnamon commands not covered above.")
+    ]
+    access_cfg=config.get("command_access",{}) or {}
+    access_cards=[]
+    for key,label,desc in access_slots:
+        access_cards.append("<article class='card half'><h3>"+_esc(label)+"</h3><p class='muted'>"+_esc(desc)+"</p>"+_role_multi_select(guild,"access_"+key,access_cfg.get(key,[]))+"</article>")
+    content=("<p class='muted'>Choose one or more roles for each command-access slot. A configured slot is available only to members with at least one selected role. Leave a slot empty to preserve its existing access behavior. The server owner and Discord Administrators keep their override. These are Cinnamon permissions; members do not need Discord Administrator, Manage Server or other Discord permissions just to pass this role check. Cinnamon still needs its own bot permissions and role hierarchy.</p>"
+             "<h2>Command access</h2><div class='grid'>"+"".join(access_cards)+"</div>"
+             "<h2>Existing feature roles</h2><p class='muted'>These legacy role mappings remain available for ticket routing, Hangry Games and existing feature-specific checks.</p>"+"".join(cards))
     role_bonus_form = (
         "<div class='formgrid'><div class='field'><label>Discord role</label>" + _role_select(guild,"role_id",None,False) + "</div>"
         "<div class='field'><label>Extra Catnip income</label><input name='amount' type='number' min='0' max='1000000' value='0' required><small>0 disables recurring income for this role.</small></div>"
@@ -4473,7 +4491,7 @@ def dashboard_action():
             _run_bot(remove_panel_message()); _audit(gid,actor,"Ticket panel deleted",str(panel.get("name",panel_id)))
             session["dashboard_notice"]="Panel configuration deleted; old panel message has been disabled."
         elif action=="roles_setup_save":
-            root=state.setdefault("advanced_features_data",{}).setdefault("cinnamon_role_permissions_v1",{}); cfg={}
+            root=state.setdefault("advanced_features_data",{}).setdefault("cinnamon_role_permissions_v1",{}); cfg=dict(root.get(str(gid),{}) or {})
             role_keys=("giveaway_creator","hangry_runner","trusted_booster","ticket_staff","ticket_admin","shop_manager","economy_admin","quest_manager","event_manager","moderator")
             for key in role_keys:
                 ids=[]
@@ -4483,8 +4501,19 @@ def dashboard_action():
                     if not role or role.is_default() or role.managed: raise ValueError("A selected permission role is unavailable or managed.")
                     ids.append(role.id)
                 cfg[key]=sorted(set(ids))
-            root[str(gid)]=cfg; _save(); _audit(gid,actor,"Roles Setup permissions saved",", ".join(f"{k}: {len(v)} role(s)" for k,v in cfg.items()))
-            session["dashboard_notice"]="All role permissions saved to durable storage and logged."
+            access_keys=("catnip_adjust","economy_changes","role_changes","moderation","giveaways","hangry_games","ticket_management","quest_management","event_management","general_commands")
+            access_cfg={}
+            for key in access_keys:
+                ids=[]
+                for raw in request.form.getlist("access_"+key):
+                    if not raw.isdigit(): raise ValueError("Invalid command-access role selection.")
+                    role=guild.get_role(int(raw))
+                    if not role or role.is_default() or role.managed: raise ValueError("A selected command-access role is unavailable or managed.")
+                    ids.append(role.id)
+                access_cfg[key]=sorted(set(ids))
+            cfg["command_access"]=access_cfg
+            root[str(gid)]=cfg; _save(); _audit(gid,actor,"Roles Setup permissions saved",", ".join(f"{k}: {len(v)} role(s)" for k,v in access_cfg.items()))
+            session["dashboard_notice"]="Command-access slots and existing feature role mappings saved and logged."
 
         elif action=="moderate":
             target,mod_action=_moderate(guild,_tokens[sid]["user"]["id"],request.form)
