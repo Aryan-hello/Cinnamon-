@@ -46,6 +46,21 @@ def _role_setup(gid):
 def cinnamon_role_has(member,category):
     if not member or not getattr(member,"guild",None): return False
     if getattr(member.guild_permissions,"administrator",False): return True
+    slot_map={
+        "giveaway_creator":"giveaways",
+        "hangry_runner":"hangry_games",
+        "ticket_staff":"ticket_management",
+        "ticket_admin":"ticket_management",
+        "shop_manager":"ticket_management",
+        "economy_admin":"economy_changes",
+        "quest_manager":"quest_management",
+        "event_manager":"event_management",
+        "moderator":"moderation",
+    }
+    slot=slot_map.get(str(category))
+    access=globals().get("cinnamon_command_access_decision")
+    decision=access(member,slot) if callable(access) and slot else None
+    if decision is not None: return bool(decision)
     try: allowed={int(x) for x in _role_setup(member.guild.id).get(str(category),[]) if str(x).isdigit()}
     except Exception: allowed=set()
     return bool(allowed & {r.id for r in member.roles})
