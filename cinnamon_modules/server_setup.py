@@ -643,8 +643,10 @@ async def setup_cmd_error(interaction: discord.Interaction, error: app_commands.
 @commands.guild_only()
 async def prefix_setup(ctx: commands.Context):
     """Fallback for servers where Discord has not refreshed /setup yet."""
-    if not (ctx.author.guild_permissions.manage_guild or ctx.author.guild_permissions.administrator):
-        msg = "🐾 You need **Manage Server** (or **Administrator**) to run `?setup`."
+    access = globals().get("cinnamon_command_access_decision")
+    role_decision = access(ctx.author, "general_commands") if callable(access) else None
+    if role_decision is False or (role_decision is not True and not (ctx.author.guild_permissions.manage_guild or ctx.author.guild_permissions.administrator)):
+        msg = "🐾 You need an allowed Cinnamon General Commands role or **Manage Server** / **Administrator** to run `?setup`."
         await ctx.reply(msg, mention_author=False)
         await _send_admin_error_dm(ctx.author, command_name="?setup", error=commands.MissingPermissions(["manage_guild"]), context=f"Server: {ctx.guild.name} | Prefix setup")
         return
