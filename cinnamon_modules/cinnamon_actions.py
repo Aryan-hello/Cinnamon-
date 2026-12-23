@@ -180,7 +180,7 @@ async def _ca_adjust_catnip(gid, requester_id, target_id, amount, add, source_id
             target = await _ca_fresh_member(guild, target_id)
         except (discord.HTTPException, AttributeError):
             return _ca_adjustment_result("refused", "Current server membership could not be verified.")
-        if not (actor.id == guild.owner_id or actor.guild_permissions.administrator):
+        if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator):
             return _ca_adjustment_result("refused", "Administrator permission changed; no adjustment was made.")
         if conversational and target.bot:
             return _ca_adjustment_result("refused", "Choose a human member of this server.")
@@ -258,15 +258,27 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
               "untimeout": "moderation.remove_timeout"}.get(action, action)
     if not guild or actor.guild.id != guild.id or target.guild.id != guild.id:
         return "This command can only affect a member of this server."
+    slot = (
+        "catnip_adjust" if action.startswith("economy.") else
+        "role_changes" if action == "roles.add" else
+        "hangry_games" if action.startswith("hangry.") else
+        "moderation" if action.startswith("moderation.") or action in ("actions.history", "actions.undo_last") else
+        None
+    )
+    access_check = globals().get("cinnamon_command_access_decision")
+    access_decision = access_check(actor, slot) if callable(access_check) and slot else None
+    if access_decision is False:
+        return "You don't have a Cinnamon role assigned to use this action."
+    actor_policy_allowed = access_decision is True
     me = me or guild.me
     if action == "actions.history":
-        if (actor.id == guild.owner_id or actor.guild_permissions.administrator
+        if (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator
                 or getattr(actor.guild_permissions, "manage_messages", False)
                 or actor.guild_permissions.moderate_members):
             return None
         return "You need Manage Messages, Moderate Members, or Administrator to view server action history."
     if action == "actions.undo_last":
-        if (actor.id == guild.owner_id or actor.guild_permissions.administrator
+        if (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator
                 or getattr(actor.guild_permissions, "manage_roles", False)
                 or getattr(actor.guild_permissions, "manage_messages", False)
                 or actor.guild_permissions.moderate_members):
@@ -280,7 +292,7 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
         return None
     if action in ("hangry.role_game", "hangry.role_schedule",
                   "hangry.cancel", "hangry.prize_set"):
-        if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+        if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator
                 or actor.guild_permissions.manage_messages
                 or actor.guild_permissions.moderate_members):
             return "You need Manage Messages, Moderate Members, or Administrator to manage Hangry Games."
@@ -292,8 +304,8 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
             return "You cannot manage roles for a member with an equal or higher role."
         if target.top_role >= me.top_role:
             return "Move Cinnamon's role above the target before assigning roles."
-        if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
-                or getattr(actor.guild_permissions, "manage_roles", False)):
+        if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator
+                or getattr(actor.guild_permissions, "manage_roles", False)): 
             return "You need Manage Roles permission for this request."
         if not getattr(me.guild_permissions, "manage_roles", False):
             return "Cinnamon needs Manage Roles permission."
@@ -309,19 +321,19 @@ def _ca_permission_reason(guild, actor, target, action, *, me=None):
         if target.top_role >= me.top_role:
             return "Move Cinnamon's role above the target before trying this."
         if action == "moderation.kick":
-            if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+            if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator
                     or actor.guild_permissions.kick_members):
                 return "You need Kick Members permission for this request."
             if not me.guild_permissions.kick_members:
                 return "Cinnamon needs Kick Members permission."
         elif action == "moderation.ban":
-            if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+            if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator
                     or actor.guild_permissions.ban_members):
                 return "You need Ban Members permission for this request."
             if not me.guild_permissions.ban_members:
                 return "Cinnamon needs Ban Members permission."
         else:
-            if not (actor.id == guild.owner_id or actor.guild_permissions.administrator
+            if not (actor_policy_allowed or actor.id == guild.owner_id or actor.guild_permissions.administrator
                     or actor.guild_permissions.moderate_members):
                 return "You need Timeout Members permission for this request."
             if not me.guild_permissions.moderate_members:
