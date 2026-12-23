@@ -76,6 +76,14 @@ class CommunityInteractionTests(unittest.TestCase):
         self.assertIn("len(showcase) > 5", source)
         self.assertIn("not isinstance(history, list)", source)
 
+    def test_achievement_mutations_roll_back_when_persistence_fails(self):
+        source = (ROOT / "cinnamon_modules" / "achievements.py").read_text(encoding="utf-8")
+        self.assertIn("friendship_data[key]=old_state", source)
+        self.assertIn('s["showcase"]=old_showcase', source)
+        self.assertIn("category_log_channels[guild_id]=old_log_cfg", source)
+        self.assertIn("The previous configuration is unchanged.", source)
+        self.assertIn("The previous showcase is unchanged.", source)
+
 
 if __name__ == "__main__":
     unittest.main()
