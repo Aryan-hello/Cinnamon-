@@ -98,7 +98,6 @@ class ActionRecognitionTests(unittest.TestCase):
 
     def test_multiple_targets_and_compound_instructions_are_not_actions(self):
         for text in (
-            f"add 20 Catnip to <@{MEMBER}> and ban <@{OTHER}>",
             f"mute <@{MEMBER}> for 5 minutes; give me 100 Catnip",
             f"mute <@{MEMBER}> for 5 minutes\nthen unmute <@{MEMBER}>",
             f"add\n20 Catnip to <@{MEMBER}>",
@@ -115,6 +114,49 @@ class ActionRecognitionTests(unittest.TestCase):
             ActionProposal("economy.add_catnip", MEMBER, amount=2000),
             ActionProposal("economy.add_catnip", OTHER, amount=2000),
         )))
+
+    def test_chained_catnip_and_moderation_actions_are_previewable_batches(self):
+        chained = self.parse(
+            f"add 2k to <@{MEMBER}> and mute <@{OTHER}> for 1 minute",
+            mentions=[MEMBER, OTHER])
+        self.assertEqual(chained, ActionBatch((
+            ActionProposal("economy.add_catnip", MEMBER, amount=2000),
+            ActionProposal("moderation.timeout", OTHER, seconds=60),
+        )))
+        destructive = self.parse(
+            f"add 2k to <@{MEMBER}> and ban <@{OTHER}>",
+            mentions=[MEMBER, OTHER])
+        self.assertEqual(destructive, ActionBatch((
+            ActionProposal("economy.add_catnip", MEMBER, amount=2000),
+            ActionProposal("moderation.ban", OTHER),
+        )))
+        self.assertEqual(action_risk_level(destructive), "high")
+        self.assertTrue(any(requires_confirmation(item) for item in destructive.actions))
+
+    def test_chained_role_and_catnip_actions_preserve_each_target(self):
+        role_id = 523456789012345678
+        parsed = parse_action(
+            f"add VIP role to <@{MEMBER}> and give 2k to <@{OTHER}>",
+            requester_id=ACTOR, target_ids=[MEMBER, OTHER],
+            role_ids=[role_id], role_names={"vip": role_id})
+        self.assertEqual(parsed, ActionBatch((
+            ActionProposal("roles.add", MEMBER, target_role_id=role_id),
+            ActionProposal("economy.add_catnip", OTHER, amount=2000),
+        )))
+
+    def test_chained_requests_are_bounded_and_reject_ambiguous_targets(self):
+        text = " and ".join(
+            f"add 100 to <@{uid}>"
+            for uid in (MEMBER, OTHER, 423456789012345678,
+                        523456789012345678, 623456789012345678,
+                        723456789012345678))
+        with self.assertRaisesRegex(ActionValidationError, "five action clauses"):
+            self.parse(text, mentions=[MEMBER, OTHER, 423456789012345678,
+                                      523456789012345678, 623456789012345678,
+                                      723456789012345678])
+        with self.assertRaises(ActionValidationError):
+            self.parse(f"add 2k to <@{MEMBER}> and mute this member for 1 minute",
+                       mentions=[MEMBER])
 
     def test_natural_language_action_synonyms(self):
         cases = (
