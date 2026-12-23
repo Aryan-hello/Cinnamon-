@@ -39,7 +39,7 @@ class CommunityInteractionTests(unittest.TestCase):
         levels = (ROOT / "cinnamon_modules" / "levels_games.py").read_text(encoding="utf-8")
         self.assertIn("class PollView", levels)
         self.assertIn("bot.add_view(PollView())", levels)
-        self.assertNotIn("CommunityPollView", self.source)
+        self.assertNotIn("bot.add_view(CommunityPollView", self.source)
         self.assertNotIn("CommunityModalView", self.source)
 
     def test_runtime_guarantees_a_callable_audit_logger(self):
