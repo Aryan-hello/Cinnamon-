@@ -34,6 +34,20 @@ class CommunityInteractionTests(unittest.TestCase):
         self.assertIn("Anonymous to server members", self.source)
         self.assertIn("Manage Messages permission is required", self.source)
 
+
+    def test_poll_view_is_not_registered_from_the_wrong_module(self):
+        levels = (ROOT / "cinnamon_modules" / "levels_games.py").read_text(encoding="utf-8")
+        self.assertIn("class PollView", levels)
+        self.assertIn("bot.add_view(PollView())", levels)
+        self.assertNotIn("CommunityPollView", self.source)
+        self.assertNotIn("CommunityModalView", self.source)
+
+    def test_runtime_guarantees_a_callable_audit_logger(self):
+        self.assertIn('if not callable(globals().get("send_log")):', self.main)
+        self.assertIn("async def send_log(", self.main)
+        core = (ROOT / "cinnamon_modules" / "core_events.py").read_text(encoding="utf-8")
+        self.assertIn("async def send_log(", core)
+
     def test_module_is_loaded_without_wildlands_references(self):
         self.assertIn('"community_interactions.py"', self.main)
         self.assertNotIn("wildlands_", self.source)
