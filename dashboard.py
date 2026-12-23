@@ -1158,6 +1158,54 @@ async def _apply_brain_settings(state, gid, *, independence_enabled, chat_action
         raise ValueError("The durable save could not be verified. Disabled switches remain off in this session; an unacknowledged write may still persist. Verify storage before restarting.")
 
 
+def _mind_action_history(guild, records):
+    """Render a bounded, read-only view of trusted conversational action receipts."""
+    if not isinstance(records, dict):
+        records = {}
+    entries = []
+    for receipt_id, record in records.items():
+        if not isinstance(record, dict):
+            continue
+        try:
+            timestamp = float(record.get("at", 0))
+        except (TypeError, ValueError, OverflowError):
+            timestamp = 0
+        entries.append((timestamp, str(receipt_id), record))
+    entries.sort(key=lambda item: item[0], reverse=True)
+    rows = []
+    for timestamp, receipt_id, record in entries[:12]:
+        action = str(record.get("action", "Unknown action")).replace(".", " · ").replace("_", " ")
+        requester = record.get("requester_name") or record.get("requester_id") or "Unknown"
+        approver = record.get("approver_name") or record.get("approver_id") or "Not recorded"
+        target = (record.get("target_name") or record.get("target_role_name")
+                  or record.get("target_id") or record.get("target_role_id") or "Unknown")
+        outcome = str(record.get("outcome", "unknown")).replace("_", " ").title()
+        if record.get("undone_at") or record.get("undo_receipt_id"):
+            outcome = "Reversed"
+        detail = ""
+        if str(record.get("action", "")).startswith("economy.") and record.get("actual") is not None:
+            try:
+                detail = f" · {int(record.get('actual')):,} Catnip"
+            except (TypeError, ValueError, OverflowError):
+                detail = ""
+        try:
+            when = dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).strftime("%d %b %Y · %H:%M UTC")
+        except (ValueError, OverflowError, OSError):
+            when = "Time unavailable"
+        rows.append(
+            "<div class='toggle'><span><b>" + _esc(action) + _esc(detail) + "</b><small>"
+            + _esc(when) + " · Target: " + _esc(target) + "</small><small>Requested by "
+            + _esc(requester) + " · Approved by " + _esc(approver)
+            + "</small></span><span class='pill'>" + _esc(outcome) + "</span></div>"
+        )
+    if not rows:
+        return ("<article class='card half'><h2>Recent conversational actions</h2>"
+                "<p class='muted'>No trusted conversational actions have been recorded yet.</p></article>")
+    return ("<article class='card half'><h2>Recent conversational actions</h2>"
+            "<p class='muted'>Latest 12 recorded actions · read-only · retained according to Cinnamon's action-history policy.</p>"
+            + "".join(rows) + "</article>")
+
+
 def _mind(guild, state):
     """Server-local personality controls, with clearly locked safety boundaries."""
     gid = guild.id
@@ -1167,6 +1215,7 @@ def _mind(guild, state):
     brain = state.get("cinnamon_brain", advanced.get("cinnamon_brain_v1", {})).get(str(gid), {}) or {}
     actions = state.get("cinnamon_trusted_actions", advanced.get("cinnamon_actions_v2", {})).get(str(gid), {}) or {}
     storage = state.get("brain_storage", {})
+    action_receipts = advanced.get("cinnamon_action_receipts_v1", {}).get(str(gid), {}) or {}
     mood = state.get("cinnamon_moods", {}).get(str(gid), {}) or {}
     score = int(mood.get("score", 0))
     tier = "Delighted 😻" if score >= 35 else "Grumpy 😾" if score <= -35 else "Normal 🐈"
@@ -1227,6 +1276,7 @@ def _mind(guild, state):
             f"Conversation participation requires a direct ping, reply or Cinnamon's name; voluntary jealousy is only a rare one-line aside.</p>"
             f"<p class='muted'>No autonomous punishments or currency changes. Staff-requested conversational actions are separately checked and confirmed.</p></article>"
             f"<article class='card half'><h2>Favourite people</h2>{ranked}</article>"
+            f"{_mind_action_history(guild, action_receipts)}"
             f"<article class='card half'><h2>Cinnamon's private logs</h2>{log_text}"
             f"<p class='muted'>Use /recall to fill missing mood/visitor snapshots without overwriting live state.</p></article></div>")
 
