@@ -523,6 +523,17 @@ for _cinnamon_module in _CINNAMON_MODULES:
 
 del _cinnamon_module
 
+# A missing optional audit logger must never crash setup or command handlers.
+# core_events.py normally defines the full logger; this fallback keeps the
+# runtime operational and makes the degraded logging state visible in Render.
+if not callable(globals().get("send_log")):
+    async def send_log(guild_id=None, *, title="Cinnamon event", description="", **kwargs):
+        log.warning(
+            "Audit logger unavailable; event was not delivered (guild=%s, title=%s)",
+            guild_id, str(title)[:160],
+        )
+
+
 async def _run_discord_safely():
     """Start Discord conservatively and respect server-provided rate limits.
 
