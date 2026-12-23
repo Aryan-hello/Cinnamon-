@@ -89,6 +89,37 @@ class CommandAccessTests(unittest.TestCase):
         self.assertTrue(decision(self.member(user_id=999), "catnip_adjust"))
         self.assertTrue(decision(self.member(admin=True), "catnip_adjust"))
 
+    def test_configured_catnip_role_bypasses_actor_permission_decorator(self):
+        self.namespace["advanced_features_data"] = {
+            "cinnamon_role_permissions_v1": {
+                "10": {"command_access": {"catnip_adjust": [111]}}
+            }
+        }
+        command = SimpleNamespace(qualified_name="economy admin addcatnip")
+        decorator = self.app_commands.checks.has_permissions(administrator=True)
+        decorator(command)
+        interaction = SimpleNamespace(
+            user=self.member(role_ids=(111,)),
+            command=command,
+            permissions=SimpleNamespace(administrator=False),
+        )
+        self.assertTrue(asyncio.run(command.__cinnamon_check__(interaction)))
+
+    def test_unselected_role_is_denied_even_with_native_permission(self):
+        self.namespace["advanced_features_data"] = {
+            "cinnamon_role_permissions_v1": {
+                "10": {"command_access": {"catnip_adjust": [111]}}
+            }
+        }
+        command = SimpleNamespace(qualified_name="addcatnip")
+        decorator = self.commands.has_guild_permissions(administrator=True)
+        decorator(command)
+        ctx = SimpleNamespace(
+            author=self.member(role_ids=(222,), admin=True),
+            command=command,
+        )
+        self.assertFalse(asyncio.run(command.__cinnamon_check__(ctx)))
+
     def test_dashboard_exposes_separate_catnip_and_economy_slots(self):
         source = DASHBOARD.read_text(encoding="utf-8")
         self.assertIn('("catnip_adjust","Catnip Add / Remove"', source)
