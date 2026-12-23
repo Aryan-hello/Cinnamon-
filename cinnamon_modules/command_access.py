@@ -119,6 +119,53 @@ async def _cca_slash_check(tree, interaction):
     return True
 
 
+# Wrap common native-permission decorators so a configured Cinnamon role
+# can satisfy the actor-side requirement. When a slot is unconfigured, the
+# original Discord permission requirement remains in force. Bot permissions
+# and role hierarchy are checked by the underlying command implementation.
+def _cca_has_required_permissions(member, required):
+    permissions = getattr(member, "guild_permissions", None)
+    if permissions is None:
+        return False
+    return all(bool(getattr(permissions, name, False)) == bool(value)
+               for name, value in required.items())
+
+
+def _cca_app_permissions_check(**required):
+    def decorator(command):
+        async def predicate(interaction):
+            slot = cinnamon_command_access_slot(
+                getattr(getattr(interaction, "command", None), "qualified_name", "")
+            )
+            decision = cinnamon_command_access_decision(interaction.user, slot)
+            if decision is not None:
+                return bool(decision)
+            return _cca_has_required_permissions(interaction.user, required)
+        return app_commands.check(predicate)(command)
+    return decorator
+
+
+def _cca_prefix_permissions_check(**required):
+    def decorator(command):
+        async def predicate(ctx):
+            slot = cinnamon_command_access_slot(
+                getattr(getattr(ctx, "command", None), "qualified_name", "")
+            )
+            decision = cinnamon_command_access_decision(ctx.author, slot)
+            if decision is not None:
+                return bool(decision)
+            return _cca_has_required_permissions(ctx.author, required)
+        return commands.check(predicate)(command)
+    return decorator
+
+
+# Patch before feature modules register their decorators. These wrappers only
+# replace actor-side permission gates; all bot-side permission checks remain.
+app_commands.checks.has_permissions = _cca_app_permissions_check
+commands.has_permissions = _cca_prefix_permissions_check
+commands.has_guild_permissions = _cca_prefix_permissions_check
+
+
 # Prefix commands and conversational adapters which invoke the normal prefix
 # command pipeline share the same check.
 bot.add_check(_cca_prefix_check)
