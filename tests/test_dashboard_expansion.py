@@ -42,7 +42,7 @@ class DashboardExpansionTests(unittest.TestCase):
         rendered = namespace["_mind_action_history"](None, records)
         self.assertIn("Recent conversational actions", rendered)
         self.assertIn("Approved by Admin", rendered)
-        self.assertIn("2,000 Catnip", rendered) if False else None
+        self.assertIn("100 Catnip", rendered)
         self.assertIn("Reversed", rendered)
         self.assertIn("&lt;script&gt;requester&lt;/script&gt;", rendered)
         self.assertNotIn("<script>requester</script>", rendered)
