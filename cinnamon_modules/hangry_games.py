@@ -6,7 +6,12 @@ Do not run this file directly.
 """
 
 def _hangry_runner_allowed(interaction: discord.Interaction) -> bool:
-    """Allow established game managers to run/cancel Hangry Games."""
+    """Allow a configured Cinnamon runner role or established game managers."""
+    access = globals().get("cinnamon_command_access_decision")
+    if callable(access):
+        decision = access(interaction.user, "hangry_games")
+        if decision is not None:
+            return bool(decision)
     permissions = interaction.user.guild_permissions
     return bool(permissions.administrator or permissions.manage_messages or permissions.moderate_members)
 
@@ -316,6 +321,9 @@ class HangryGamesCog(commands.GroupCog, group_name="hangrygames"):
 
     @staticmethod
     def _budget_limit(member):
+        access = globals().get("cinnamon_command_access_decision")
+        if callable(access) and access(member, "hangry_games") is True:
+            return 20000
         permissions = member.guild_permissions
         if permissions.administrator:
             return None  # Admins have unlimited weekly hosting budget.
