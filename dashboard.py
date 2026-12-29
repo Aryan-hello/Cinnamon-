@@ -198,13 +198,6 @@ def _audit(guild_id, actor, title, detail):
 def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rollback, metadata=None):
     """Commit a catalogue mutation and structured audit record or restore state."""
     metadata = dict(metadata or {})
-    advanced = state.get("advanced_features_data")
-    if not isinstance(advanced, dict):
-        rollback()
-        raise RuntimeError("Advanced economy storage is unavailable.")
-    root = advanced.setdefault("shop_item_audit_v1", {})
-    key = str(int(guild_id))
-    previous = copy.deepcopy(root.get(key, []))
 
     def emit(result, storage_note):
         writer = state.get("send_log")
@@ -221,11 +214,28 @@ def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rol
         except Exception:
             log.exception("Shop & Items Discord audit failed for guild %s", guild_id)
 
+    advanced = state.get("advanced_features_data")
+    if not isinstance(advanced, dict):
+        rollback()
+        emit("failure", "Advanced economy storage unavailable")
+        raise RuntimeError("Advanced economy storage is unavailable.")
     if not (state.get("BD_UPSTASH_URL") and state.get("BD_UPSTASH_TOKEN")):
         rollback()
         emit("failure", "Upstash credentials unavailable")
         raise ValueError("Shop & Items changes require UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.")
-    rows = root.setdefault(key, [])
+
+    root_had = "shop_item_audit_v1" in advanced
+    root_before = copy.deepcopy(advanced.get("shop_item_audit_v1"))
+    root = advanced.get("shop_item_audit_v1")
+    if not isinstance(root, dict):
+        root = {}
+        advanced["shop_item_audit_v1"] = root
+    key = str(int(guild_id))
+    previous = copy.deepcopy(root.get(key))
+    rows = root.get(key)
+    if not isinstance(rows, list):
+        rows = []
+        root[key] = rows
     timestamp = dt.datetime.now(dt.timezone.utc).isoformat()
     event = {"guild_id": int(guild_id), "timestamp": timestamp, "at": timestamp,
              "actor": str(actor)[:100], "actor_id": int(actor_id),
@@ -236,17 +246,18 @@ def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rol
     rows.append(event)
     del rows[:-500]
     try:
-        _save()
+        saved = _save()
+        if saved is False:
+            raise RuntimeError("The durable catalogue snapshot was not confirmed.")
     except Exception:
         rollback()
-        if previous:
-            root[key] = previous
+        if root_had:
+            advanced["shop_item_audit_v1"] = root_before
         else:
-            root.pop(key, None)
+            advanced.pop("shop_item_audit_v1", None)
         emit("failure", "Upstash snapshot save failed")
         raise
     emit("success", "Upstash snapshot committed")
-
 
 def _shop_items(guild, state):
     """No-code catalogue, crafting and mystery-box reward workshop."""
