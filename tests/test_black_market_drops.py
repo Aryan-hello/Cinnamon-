@@ -241,6 +241,184 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(root["1"]["purchase_counts"], {})
         self.assertEqual(root["1"]["processed_interactions"], [])
 
+    async def test_deleted_message_is_treated_as_cleaned_up_and_429_is_retried(self):
+        class NotFound(Exception):
+            pass
+        class Forbidden(Exception):
+            pass
+        class HTTPException(Exception):
+            def __init__(self, status, retry_after=0):
+                self.status = status
+                self.retry_after = retry_after
+        class Message:
+            def __init__(self):
+                self.attempts = 0
+            async def delete(self):
+                self.attempts += 1
+                if self.attempts < 3:
+                    raise HTTPException(429, 0)
+        message = Message()
+        channel = SimpleNamespace(fetch_message=lambda message_id: None)
+        async def fetch_message(message_id):
+            return message
+        channel.fetch_message = fetch_message
+        sleeps = []
+        async def sleep(seconds):
+            sleeps.append(seconds)
+        ns = load_functions(
+            ["_bm_delete_message"],
+            {
+                "discord": SimpleNamespace(NotFound=NotFound, Forbidden=Forbidden, HTTPException=HTTPException),
+                "_bm_asyncio": SimpleNamespace(sleep=sleep),
+                "log": SimpleNamespace(warning=lambda *a, **k: None),
+            },
+        )
+        guild = SimpleNamespace(id=1, get_channel=lambda channel_id: channel)
+        self.assertTrue(await ns["_bm_delete_message"](guild, {"channel_id": 10, "message_id": 20}))
+        self.assertEqual(message.attempts, 3)
+        self.assertEqual(len(sleeps), 2)
+
+        async def missing(message_id):
+            raise NotFound()
+        channel.fetch_message = missing
+        self.assertTrue(await ns["_bm_delete_message"](guild, {"channel_id": 10, "message_id": 21}))
+
+    async def test_staff_manual_spawn_persists_twenty_minute_drop_and_actor(self):
+        class Embed:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+            def add_field(self, **kwargs):
+                return None
+            def set_footer(self, **kwargs):
+                return None
+        class View:
+            def __init__(self, *args, **kwargs):
+                self.args = args
+        class Message:
+            id = 555
+            async def delete(self):
+                self.deleted = True
+        message = Message()
+        class Channel:
+            id = 501
+            mention = "<#501>"
+            def permissions_for(self, member):
+                return SimpleNamespace(send_messages=True, embed_links=True, view_channel=True)
+            async def send(self, **kwargs):
+                self.payload = kwargs
+                return message
+        channel = Channel()
+        root = {}
+        scheduler = {}
+        async def save():
+            return True
+        async def emit(*args, **kwargs):
+            return None
+        audit = []
+        ns = load_functions(
+            ["_bm_spawn_drop"],
+            {
+                "_BM_DROP_LOCKS": {}, "_BM_REGISTERED_MESSAGES": set(),
+                "_bm_asyncio": asyncio, "_bm_copy": copy,
+                "_bm_config_root": lambda: {"1": {"channel_id": 501}},
+                "_bm_drop_root": lambda: root,
+                "_bm_scheduler_root": lambda: scheduler,
+                "_bm_resolve_channel": lambda guild, channel_id: channel,
+                "_bm_make_drop_items": lambda guild_id, drop_id: {
+                    "rare": {"price": 10, "quantity": 1, "per_member_limit": 1}
+                },
+                "_bm_append_audit": lambda *args: audit.append(args),
+                "_bm_emit_log": emit,
+                "bd_save_data": save,
+                "time": SimpleNamespace(time=lambda: 1000),
+                "_bm_uuid": SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="drop-manual")),
+                "discord": SimpleNamespace(
+                    Embed=Embed, Color=SimpleNamespace(__call__=lambda value: value),
+                ),
+                "BlackMarketDropView": View,
+                "ECONOMY_ITEMS": {"rare": {"name": "Rare", "emoji": "💎"}},
+                "bot": SimpleNamespace(add_view=lambda *args, **kwargs: None),
+                "log": SimpleNamespace(exception=lambda *a, **k: None),
+            },
+        )
+        ns["discord"]["Color"] = lambda value: value
+        guild = SimpleNamespace(id=1, me=object(), default_role=object())
+        ok, message_text = await ns["_bm_spawn_drop"](guild, actor_id=77, source="manual")
+        self.assertTrue(ok, message_text)
+        record = root["1"]
+        self.assertEqual(record["drop_id"], "drop-manual")
+        self.assertEqual(record["channel_id"], 501)
+        self.assertEqual(record["message_id"], 555)
+        self.assertEqual(record["spawned_at"], 1000)
+        self.assertEqual(record["expires_at"], 2200)
+        self.assertEqual(record["spawned_by"], 77)
+        self.assertEqual(record["status"], "active")
+        self.assertEqual(record["purchase_counts"], {})
+        self.assertNotIn("1", scheduler)
+        self.assertEqual(audit[0][1], "Black Market drop spawned")
+
+    async def test_manual_spawn_save_failure_removes_posted_message_and_restores_record(self):
+        class Embed:
+            def __init__(self, **kwargs):
+                pass
+            def add_field(self, **kwargs):
+                return None
+            def set_footer(self, **kwargs):
+                return None
+        class View:
+            def __init__(self, *args, **kwargs):
+                pass
+        class Message:
+            id = 556
+            def __init__(self):
+                self.deleted = False
+            async def delete(self):
+                self.deleted = True
+        message = Message()
+        class Channel:
+            id = 501
+            mention = "<#501>"
+            def permissions_for(self, member):
+                return SimpleNamespace(send_messages=True, embed_links=True, view_channel=True)
+            async def send(self, **kwargs):
+                return message
+        channel = Channel()
+        root = {"1": {"drop_id": "old", "status": "expired", "message_deleted": True}}
+        async def save():
+            return False
+        async def emit(*args, **kwargs):
+            return None
+        ns = load_functions(
+            ["_bm_spawn_drop"],
+            {
+                "_BM_DROP_LOCKS": {}, "_BM_REGISTERED_MESSAGES": set(),
+                "_bm_asyncio": asyncio, "_bm_copy": copy,
+                "_bm_config_root": lambda: {"1": {"channel_id": 501}},
+                "_bm_drop_root": lambda: root,
+                "_bm_scheduler_root": lambda: {},
+                "_bm_resolve_channel": lambda guild, channel_id: channel,
+                "_bm_make_drop_items": lambda guild_id, drop_id: {
+                    "rare": {"price": 10, "quantity": 1, "per_member_limit": 1}
+                },
+                "_bm_append_audit": lambda *args: None,
+                "_bm_emit_log": emit,
+                "bd_save_data": save,
+                "time": SimpleNamespace(time=lambda: 1000),
+                "_bm_uuid": SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="drop-failed")),
+                "discord": SimpleNamespace(Embed=Embed, Color=lambda value: value),
+                "BlackMarketDropView": View,
+                "ECONOMY_ITEMS": {"rare": {"name": "Rare", "emoji": "💎"}},
+                "bot": SimpleNamespace(add_view=lambda *args, **kwargs: None),
+                "log": SimpleNamespace(exception=lambda *a, **k: None),
+            },
+        )
+        guild = SimpleNamespace(id=1, me=object(), default_role=object())
+        ok, message_text = await ns["_bm_spawn_drop"](guild, actor_id=77, source="manual")
+        self.assertFalse(ok)
+        self.assertIn("snapshot", message_text.lower())
+        self.assertTrue(message.deleted)
+        self.assertEqual(root["1"]["drop_id"], "old")
+
     def test_dashboard_and_discord_paths_are_wired_to_the_same_drop_service(self):
         source = MODULE.read_text(encoding="utf-8")
         dashboard = (ROOT / "dashboard.py").read_text(encoding="utf-8")
