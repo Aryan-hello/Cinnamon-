@@ -1369,18 +1369,46 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
             economy_income_roles[guild.id] = {int(r): cfg for r, cfg in snapshot_income.items()}
     snapshot_custom = latest.get("custom_box_rewards")
     if isinstance(snapshot_custom, dict):
-        target_custom = ADVANCED_FEATURES.setdefault("custom_box_rewards", {})
+        target_custom = ADVANCED_FEATURES.get("custom_box_rewards")
+        if not isinstance(target_custom, dict):
+            target_custom = {}
+            ADVANCED_FEATURES["custom_box_rewards"] = target_custom
         for tier, pools in snapshot_custom.items():
             if tier not in BOX_TIERS or not isinstance(pools, dict):
                 continue
             key = f"{guild.id}:{tier}"
-            clean = {kind: list(dict.fromkeys(str(item) for item in pools.get(kind, []) if str(item) in ECONOMY_ITEMS)) for kind in ("items", "materials")}
+            clean = {
+                kind: list(dict.fromkeys(
+                    str(item) for item in pools.get(kind, [])
+                    if isinstance(pools.get(kind, []), (list, tuple, set))
+                    and isinstance(ECONOMY_ITEMS.get(str(item)), dict)
+                ))
+                for kind in ("items", "materials", "rare_items")
+            }
+            for weight_key in ("weights", "category_weights"):
+                raw_weights = pools.get(weight_key, {})
+                if isinstance(raw_weights, dict):
+                    clean[weight_key] = {
+                        str(item_id): max(1, min(1000000, int(weight)))
+                        for item_id, weight in raw_weights.items()
+                        if str(item_id) in ECONOMY_ITEMS and str(weight).lstrip("-").isdigit()
+                        and not isinstance(weight, bool) and int(weight) > 0
+                    }
             if merge_only:
-                existing = target_custom.setdefault(key, {"items": [], "materials": []})
-                for kind in ("items", "materials"):
+                existing = target_custom.setdefault(key, {"items": [], "materials": [], "rare_items": []})
+                if not isinstance(existing, dict):
+                    existing = {"items": [], "materials": [], "rare_items": []}
+                    target_custom[key] = existing
+                for kind in ("items", "materials", "rare_items"):
                     existing.setdefault(kind, [])
+                    if not isinstance(existing[kind], list):
+                        existing[kind] = []
                     for item_id in clean[kind]:
-                        if item_id not in existing[kind]: existing[kind].append(item_id)
+                        if item_id not in existing[kind]:
+                            existing[kind].append(item_id)
+                for weight_key in ("weights", "category_weights"):
+                    if weight_key in clean:
+                        existing[weight_key] = clean[weight_key]
             else:
                 target_custom[key] = clean
     snapshot_items = latest.get("items")
@@ -1388,31 +1416,36 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
         restored_items = {}
         for item_id, item in snapshot_items.items():
             if isinstance(item, dict):
-                restored_items[str(item_id)] = {
+                clean_item = dict(item)  # Keep shared-catalogue metadata such as GAG and Black Market flags.
+                clean_item.update({
                     "name": str(item.get("name", item_id))[:80],
                     "price": max(1, int(item.get("price", 1))),
                     "emoji": str(item.get("emoji", "🐾"))[:8],
                     "description": str(item.get("description", ""))[:300],
                     "max_per_person": max(0, int(item.get("max_per_person", 0))),
                     "shop_enabled": bool(item.get("shop_enabled", True)),
-                }
+                })
+                if "per_member_limit" in item:
+                    clean_item["per_member_limit"] = max(0, min(999999, int(item.get("per_member_limit", 0) or 0)))
+                if "black_market_enabled" in item:
+                    clean_item["black_market_enabled"] = bool(item.get("black_market_enabled"))
+                restored_items[str(item_id)] = clean_item
         if merge_only:
             for item_id, item in restored_items.items():
                 ECONOMY_ITEMS.setdefault(item_id, item)
         else:
             ECONOMY_ITEMS.clear()
             ECONOMY_ITEMS.update(restored_items)
-    # Preserve and migrate built-in Grow a Garden services when restoring
-    # older snapshots, including snapshots that have the item but lack its
-    # category metadata (which would hide it from the GAG shop section).
+    # Older backups without an item catalogue receive the bundled GAG defaults.
+    # Once an item catalogue exists, its omissions and explicit opt-outs are authoritative.
     for gag_id, gag_item in GAG_SERVICE_ITEMS.items():
-        current = ECONOMY_ITEMS.setdefault(gag_id, dict(gag_item))
+        current = ECONOMY_ITEMS.get(gag_id)
+        if current is None and not isinstance(snapshot_items, dict):
+            current = ECONOMY_ITEMS.setdefault(gag_id, dict(gag_item))
         if isinstance(current, dict):
             for field, value in gag_item.items():
                 if field not in {"category", "service_type"}:
                     current.setdefault(field, value)
-            # Explicit General/custom categories are administrator choices;
-            # only snapshots missing category metadata receive the legacy tag.
             if "category" not in current:
                 current["category"] = "grow_a_garden"
             if current.get("category") == "grow_a_garden":
