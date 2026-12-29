@@ -347,6 +347,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
             ["_bm_spawn_drop"],
             {
                 "_BM_DROP_LOCKS": {}, "_BM_REGISTERED_MESSAGES": set(),
+                "_BM_DROP_SECONDS": 1200,
                 "_bm_asyncio": asyncio, "_bm_copy": copy,
                 "_bm_config_root": lambda: {"1": {"channel_id": 501}},
                 "_bm_drop_root": lambda: root,
@@ -419,6 +420,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
             ["_bm_spawn_drop"],
             {
                 "_BM_DROP_LOCKS": {}, "_BM_REGISTERED_MESSAGES": set(),
+                "_BM_DROP_SECONDS": 1200,
                 "_bm_asyncio": asyncio, "_bm_copy": copy,
                 "_bm_config_root": lambda: {"1": {"channel_id": 501}},
                 "_bm_drop_root": lambda: root,
