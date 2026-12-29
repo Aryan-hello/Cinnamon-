@@ -310,6 +310,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         channel = Channel()
         root = {}
         scheduler = {}
+        audit_root = {}
         async def save():
             return True
         async def emit(*args, **kwargs):
@@ -323,6 +324,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 "_bm_config_root": lambda: {"1": {"channel_id": 501}},
                 "_bm_drop_root": lambda: root,
                 "_bm_scheduler_root": lambda: scheduler,
+                "_bm_audit_root": lambda: audit_root,
                 "_bm_resolve_channel": lambda guild, channel_id: channel,
                 "_bm_make_drop_items": lambda guild_id, drop_id: {
                     "rare": {"price": 10, "quantity": 1, "per_member_limit": 1}
@@ -381,6 +383,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 return message
         channel = Channel()
         root = {"1": {"drop_id": "old", "status": "expired", "message_deleted": True}}
+        audit_root = {}
         async def save():
             return False
         async def emit(*args, **kwargs):
@@ -393,6 +396,8 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 "_bm_config_root": lambda: {"1": {"channel_id": 501}},
                 "_bm_drop_root": lambda: root,
                 "_bm_scheduler_root": lambda: {},
+                "_bm_audit_root": lambda: audit_root,
+                "_bm_record_spawn_failure": emit,
                 "_bm_resolve_channel": lambda guild, channel_id: channel,
                 "_bm_make_drop_items": lambda guild_id, drop_id: {
                     "rare": {"price": 10, "quantity": 1, "per_member_limit": 1}
