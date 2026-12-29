@@ -88,6 +88,15 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn("last known price {int(before.get('price', 0) or 0)} Catnip", self.dashboard)
         self.assertIn("Item removed from shop", self.dashboard)
 
+    def test_shop_dashboard_actions_keep_server_side_admin_authorization(self):
+        self.assertIn("if not _run_bot(authorize_dashboard_edit())", self.dashboard)
+        self.assertIn("Dashboard changes require Administrator permission.", self.dashboard)
+
+    def test_black_market_purchase_records_interaction_receipts_for_retries(self):
+        self.assertIn("black_market_purchase_receipts_v1", self.advanced)
+        self.assertIn("interaction_id in receipts", self.advanced)
+        self.assertIn("del receipts[:-500]", self.advanced)
+
 
 if __name__ == "__main__":
     unittest.main()
