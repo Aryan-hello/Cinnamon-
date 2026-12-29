@@ -198,14 +198,21 @@ def _audit(guild_id, actor, title, detail):
 def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rollback):
     """Commit a shop mutation and its structured audit event in one snapshot."""
     def external_audit(result):
-        writer = state.get("audit_event")
+        writer = state.get("send_log")
         if not callable(writer):
             return
         try:
             _run_bot(writer(
-                guild_id, "shop_items", str(action),
-                actor_id=int(actor_id),
-                metadata={"result": result, "details": str(details)[:800]},
+                guild_id,
+                title="🧰 Shop & Items mutation " + str(result),
+                description=str(details)[:800],
+                fields=[
+                    ("Action", str(action)[:80]),
+                    ("Actor", f"{actor} ({actor_id})"),
+                    ("Result", str(result)),
+                    ("Details", str(details)[:800]),
+                ],
+                category="shop_items",
             ))
         except Exception:
             log.exception("External shop audit failed for guild %s (%s)", guild_id, result)
@@ -252,14 +259,13 @@ def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rol
             root.pop(key, None)
         external_audit("failure")
         raise
-    external_audit("success")
     send_log = state.get("send_log")
     if callable(send_log):
         try:
             _run_bot(send_log(
                 guild_id, title="🧰 Shop & Items • " + str(action)[:180],
                 description=str(details)[:900],
-                fields=[("Admin", f"{actor} ({actor_id})"), ("Audit storage", "Upstash snapshot committed")],
+                fields=[("Admin", f"{actor} ({actor_id})"), ("Result", "success"), ("Details", str(details)[:800]), ("Audit storage", "Upstash snapshot committed")],
                 category="shop_items",
             ))
         except Exception:
