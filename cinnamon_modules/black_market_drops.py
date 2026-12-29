@@ -15,20 +15,28 @@ _BM_REGISTERED_MESSAGES = set()
 _BM_DROP_SECONDS = 20 * 60
 
 
+def _bm_state_root(key):
+    root = ADVANCED_FEATURES.get(key)
+    if not isinstance(root, dict):
+        root = {}
+        ADVANCED_FEATURES[key] = root
+    return root
+
+
 def _bm_config_root():
-    return ADVANCED_FEATURES.setdefault("black_market_drop_config_v1", {})
+    return _bm_state_root("black_market_drop_config_v1")
 
 
 def _bm_drop_root():
-    return ADVANCED_FEATURES.setdefault("black_market_drops_v1", {})
+    return _bm_state_root("black_market_drops_v1")
 
 
 def _bm_scheduler_root():
-    return ADVANCED_FEATURES.setdefault("black_market_drop_scheduler_v1", {})
+    return _bm_state_root("black_market_drop_scheduler_v1")
 
 
 def _bm_audit_root():
-    return ADVANCED_FEATURES.setdefault("black_market_drop_audit_v1", {})
+    return _bm_state_root("black_market_drop_audit_v1")
 
 
 def _bm_date():
@@ -285,6 +293,8 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id, interactio
         if price < 1 or quantity < 1:
             return False, "That Black Market listing has sold out."
         receipts = record.setdefault("processed_interactions", [])
+        if not isinstance(receipts, list):
+            return False, "Purchase retry records are malformed. Please contact an administrator."
         receipt = str(interaction_id or "")
         if receipt and receipt in receipts:
             return False, "That purchase request was already processed."
@@ -327,12 +337,15 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id, interactio
                 record.pop("purchase_counts", None)
             record["processed_interactions"] = old_receipts
             return False, "Cinnamon couldn't save that purchase. Catnip, inventory and stock were restored."
-        await economy_log(
-            guild_id, title="🕶️ Black Market drop purchase",
-            fields=[("User ID", str(user_id)), ("Drop ID", str(drop_id)),
-                    ("Item", str(item.get("name", item_id))),
-                    ("Price", f"{price:,} Catnip"), ("Stock left", str(quantity - 1))],
-        )
+        try:
+            await economy_log(
+                guild_id, title="🕶️ Black Market drop purchase",
+                fields=[("User ID", str(user_id)), ("Drop ID", str(drop_id)),
+                        ("Item", str(item.get("name", item_id))),
+                        ("Price", f"{price:,} Catnip"), ("Stock left", str(quantity - 1))],
+            )
+        except Exception:
+            log.exception("Black Market purchase audit log failed for guild %s", guild_id)
         return True, f"Bought {item.get('emoji', '🐾')} {item.get('name', item_id)} for {price:,} Catnip."
 
 
@@ -391,6 +404,9 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
         now = time.time()
         items = _bm_make_drop_items(gid, drop_id)
         if not items:
+            await _bm_emit_log(gid, "🕶️ Black Market spawn failed",
+                               "No Black Market items are enabled in the shared catalogue.",
+                               actor_id, "failure")
             return False, "No Black Market items are enabled in the shared catalogue."
         record = {
             "drop_id": drop_id, "guild_id": gid, "channel_id": int(channel.id),
@@ -503,7 +519,10 @@ async def _bm_drop_scheduler():
             active = _bm_drop_root().get(str(guild.id))
             if isinstance(active, dict) and active.get("status") == "active" and not _bm_drop_is_expired(active):
                 continue
-            last = _bm_scheduler_root().get(str(guild.id), {}).get("last_drop_date")
+            scheduler_cfg = _bm_scheduler_root().get(str(guild.id), {})
+            if not isinstance(scheduler_cfg, dict):
+                scheduler_cfg = {}
+            last = scheduler_cfg.get("last_drop_date")
             if _bm_daily_spawn_due(last, today):
                 await _bm_spawn_drop(guild, actor_id=None, source="daily")
         except Exception:
