@@ -1739,13 +1739,13 @@ async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: s
     try:
         await _economy_shop_catalog_commit(
             interaction.guild.id, interaction.user, "Item created",
-            f"{item_id}: {name[:80]}; initial price={int(price)} Catnip; shop_enabled=true.",
+            f"{item_id}: {name[:80]}; initial price={int(price)} Catnip; shop_enabled=true; black_market_enabled={bool(black_market_enabled)}.",
             rollback_shop_add,
         )
     except Exception:
         log.exception("Could not persist new shop item %s", item_id)
         return await cinnamon_send(interaction, "The item was not added because its catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(interaction.guild.id, title="🛒 Shop item added", fields=[("Action","Added"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",name[:80]),("Initial price",f"{int(price)} Catnip"),("Emoji",emoji[:8] or "🐾"),("Description",(description or "No description provided.")[:300]),("Per-person limit",str(int(per_person_limit or 0))),("Shop enabled","true")])
+    await economy_log(interaction.guild.id, title="🛒 Shop item added", fields=[("Action","Added"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",name[:80]),("Initial price",f"{int(price)} Catnip"),("Emoji",emoji[:8] or "🐾"),("Description",(description or "No description provided.")[:300]),("Per-person limit",str(int(per_person_limit or 0))),("Shop enabled","true"),("Black Market eligible",str(bool(black_market_enabled)).lower())])
     await cinnamon_send(interaction, f"✅ Added **{emoji} {name}** (`{item_id}`) to the shop.", ephemeral=True)
 
 
