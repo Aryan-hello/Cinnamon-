@@ -239,19 +239,36 @@ async def _bm_expire_drop(guild, drop, *, now=None, reason="expired"):
     drop["expired_at"] = current
     drop["expiry_reason"] = str(reason)[:80]
     drop["message_deleted"] = bool(deleted)
+    audit_root = _bm_audit_root()
+    audit_key = str(int(guild.id))
+    audit_before = _bm_copy.deepcopy(audit_root.get(audit_key))
+    audit_details = (
+        f"drop_id={drop.get('drop_id')}; channel_id={drop.get('channel_id')}; "
+        f"message_id={drop.get('message_id')}; deleted={deleted}"
+    )
     _bm_append_audit(
         guild.id, "Black Market drop expired", None,
-        "success" if deleted else "failure",
-        f"drop_id={drop.get('drop_id')}; channel_id={drop.get('channel_id')}; message_id={drop.get('message_id')}; deleted={deleted}",
-        current,
+        "success" if deleted else "failure", audit_details, current,
     )
     try:
         saved = await bd_save_data()
     except Exception:
         saved = False
-    drop["expiry_saved"] = bool(saved)
     if not saved:
+        if audit_before is None:
+            audit_root.pop(audit_key, None)
+        else:
+            audit_root[audit_key] = audit_before
+        _bm_append_audit(
+            guild.id, "Black Market drop expired", None, "failure",
+            audit_details + "; durable_snapshot_save_failed=true", current,
+        )
+        try:
+            saved = await bd_save_data()
+        except Exception:
+            saved = False
         log.error("Black Market expiry state save failed for guild %s", guild.id)
+    drop["expiry_saved"] = bool(saved)
     await _bm_emit_log(
         guild.id, "🕶️ Black Market drop expired",
         f"drop_id={drop.get('drop_id')}; reason={reason}; message_deleted={deleted}; durable_save={bool(saved)}",
