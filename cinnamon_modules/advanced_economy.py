@@ -324,13 +324,18 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
         return False, "⚠️ This recipe is misconfigured. Ask an administrator to review it."
     validated_ingredients = {}
     for ingredient_id, raw_quantity in ingredients.items():
+        if isinstance(raw_quantity, bool) or not (
+                isinstance(raw_quantity, int)
+                or (isinstance(raw_quantity, str) and raw_quantity.strip().isdigit())
+        ):
+            return False, "⚠️ This recipe has an invalid ingredient quantity. Ask an administrator to review it."
         try:
             needed = int(raw_quantity)
         except (TypeError, ValueError):
             return False, "⚠️ This recipe has an invalid ingredient quantity. Ask an administrator to review it."
         if (ingredient_id == output_id or ingredient_id not in ECONOMY_ITEMS
                 or not isinstance(ECONOMY_ITEMS.get(ingredient_id), dict)
-                or isinstance(raw_quantity, bool) or needed < 1 or needed > 999):
+                or needed < 1 or needed > 999):
             return False, "⚠️ This recipe references an invalid ingredient. Ask an administrator to review it."
         validated_ingredients[str(ingredient_id)] = needed
     recipe = dict(recipe, output=output_id, ingredients=validated_ingredients,
