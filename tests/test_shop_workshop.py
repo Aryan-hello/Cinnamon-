@@ -58,8 +58,12 @@ class ShopWorkshopSourceTests(unittest.TestCase):
     def test_legacy_catalogue_migrates_gag_services_without_overriding_saved_choices(self):
         self.assertIn("Saved catalogs are authoritative", self.runtime)
         self.assertIn("if saved_items and isinstance(gag_defaults, dict):", self.runtime)
-        self.assertIn('current["category"] = "grow_a_garden"', self.runtime)
-        self.assertIn('current["category"] = "grow_a_garden"', (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8"))
+        self.assertIn('if "category" not in current:', self.runtime)
+        self.assertIn('if current.get("category") == "grow_a_garden":', self.runtime)
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        self.assertIn('if "category" not in current:', economy)
+        self.assertIn('if current.get("category") == "grow_a_garden":', economy)
+        self.assertNotIn('current["category"] = "grow_a_garden"', self.runtime + economy)
 
     def test_black_market_item_configuration_uses_the_shared_catalogue(self):
         economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
