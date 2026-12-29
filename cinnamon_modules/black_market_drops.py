@@ -72,11 +72,15 @@ def _bm_member_cap_reached(drop, user_id, item_id, limit, quantity=1):
 
 def _bm_manual_spawn_allowed(member):
     checker = globals().get("cinnamon_command_access_decision")
-    decision = checker(member, "black_market_spawn") if callable(checker) else None
-    if decision is not None:
-        return bool(decision)
-    return bool(getattr(getattr(member, "guild_permissions", None), "administrator", False)
-                or getattr(member, "id", None) == getattr(getattr(member, "guild", None), "owner_id", None))
+    try:
+        decision = checker(member, "black_market_spawn") if callable(checker) else None
+        if decision is not None:
+            return bool(decision)
+        return bool(getattr(getattr(member, "guild_permissions", None), "administrator", False)
+                    or getattr(member, "id", None) == getattr(getattr(member, "guild", None), "owner_id", None))
+    except Exception:
+        log.exception("Black Market spawn permission check failed")
+        return False
 
 
 def _bm_item_is_enabled(item_id, item):
@@ -249,26 +253,28 @@ async def _bm_expire_drop(guild, drop, *, now=None, reason="expired"):
 
 
 async def _bm_cleanup_guild_drop(guild, *, now=None):
-    record = _bm_drop_root().get(str(guild.id))
-    if not isinstance(record, dict):
+    lock = _BM_DROP_LOCKS.setdefault(int(guild.id), _bm_asyncio.Lock())
+    async with lock:
+        record = _bm_drop_root().get(str(guild.id))
+        if not isinstance(record, dict):
+            return False
+        if record.get("status") == "active" and _bm_drop_is_expired(record, now):
+            await _bm_expire_drop(guild, record, now=now)
+            return True
+        if record.get("status") == "expired" and (
+                not record.get("message_deleted", False) or not record.get("expiry_saved", False)):
+            await _bm_expire_drop(guild, record, now=now, reason="retry_cleanup")
+            return True
+        if record.get("status") == "active" and record.get("message_id"):
+            message_id = int(record["message_id"])
+            if message_id not in _BM_REGISTERED_MESSAGES:
+                try:
+                    bot.add_view(BlackMarketDropView(guild.id, str(record["drop_id"])),
+                                 message_id=message_id)
+                    _BM_REGISTERED_MESSAGES.add(message_id)
+                except Exception:
+                    log.exception("Could not restore Black Market drop view for guild %s", guild.id)
         return False
-    if record.get("status") == "active" and _bm_drop_is_expired(record, now):
-        await _bm_expire_drop(guild, record, now=now)
-        return True
-    if record.get("status") == "expired" and (
-            not record.get("message_deleted", False) or not record.get("expiry_saved", False)):
-        await _bm_expire_drop(guild, record, now=now, reason="retry_cleanup")
-        return True
-    if record.get("status") == "active" and record.get("message_id"):
-        message_id = int(record["message_id"])
-        if message_id not in _BM_REGISTERED_MESSAGES:
-            try:
-                bot.add_view(BlackMarketDropView(guild.id, str(record["drop_id"])),
-                             message_id=message_id)
-                _BM_REGISTERED_MESSAGES.add(message_id)
-            except Exception:
-                log.exception("Could not restore Black Market drop view for guild %s", guild.id)
-    return False
 
 
 async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id, interaction_id=None):
@@ -392,8 +398,9 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
                                actor_id, "failure")
             return False, "Configure a public general chat channel with Cinnamon's /setup or dashboard first."
         permissions = channel.permissions_for(guild.me)
-        if not permissions.send_messages or not permissions.embed_links:
-            return False, "Cinnamon needs Send Messages and Embed Links in the configured drop channel."
+        public_permissions = channel.permissions_for(guild.default_role)
+        if not permissions.send_messages or not permissions.embed_links or not public_permissions.view_channel:
+            return False, "Cinnamon needs Send Messages and Embed Links in a public configured drop channel."
         existing = _bm_drop_root().get(str(gid))
         if isinstance(existing, dict) and existing.get("status") == "active":
             await _bm_expire_drop(guild, existing, reason="replaced_by_new_drop")
