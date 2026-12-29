@@ -118,17 +118,30 @@ for _custom_recipe_id, _custom_recipe in ADVANCED_FEATURES.get(CUSTOM_RECIPE_KEY
 
 
 def _box_reward_pool(guild_id: int, tier: str, pool_kind: str) -> list[str]:
-    """Return the active base + custom reward pool after administrator exclusions."""
+    """Return a validated active reward pool from the shared item catalogue."""
     if tier not in BOX_TIERS or pool_kind not in ("items", "materials", "rare_items"):
         return []
     if pool_kind == "rare_items" and tier != "common":
         return []
-    cfg = ADVANCED_FEATURES.get("custom_box_rewards", {}).get(f"{int(guild_id)}:{tier}", {})
-    disabled = set(str(x) for x in cfg.get(f"disabled_{pool_kind}", []))
+    root = ADVANCED_FEATURES.get("custom_box_rewards", {})
+    if not isinstance(root, dict):
+        root = {}
+    cfg = root.get(f"{int(guild_id)}:{tier}", {})
+    if not isinstance(cfg, dict):
+        cfg = {}
+    disabled_raw = cfg.get(f"disabled_{pool_kind}", [])
+    disabled = set(str(x) for x in disabled_raw) if isinstance(disabled_raw, (list, tuple, set)) else set()
     defaults = BOX_RARE_ITEM_POOL if pool_kind == "rare_items" else BOX_TIERS[tier].get(pool_kind, [])
+    if not isinstance(defaults, list):
+        defaults = []
+    extra_raw = cfg.get(pool_kind, [])
+    extra = extra_raw if isinstance(extra_raw, list) else []
     base = [str(x) for x in defaults if str(x) not in disabled]
-    extra = [str(x) for x in cfg.get(pool_kind, []) if str(x) not in disabled]
-    return list(dict.fromkeys(x for x in base + extra if x in ECONOMY_ITEMS))
+    custom = [str(x) for x in extra if str(x) not in disabled]
+    return list(dict.fromkeys(
+        item_id for item_id in base + custom
+        if isinstance(ECONOMY_ITEMS.get(item_id), dict)
+    ))
 
 
 def _weighted_box_choice(item_ids: list[str], weights: dict) -> str | None:
@@ -140,13 +153,19 @@ def _weighted_box_choice(item_ids: list[str], weights: dict) -> str | None:
     usable = []
     values = []
     for item_id in item_ids:
-        try:
-            weight = int(weights.get(item_id, 1))
-        except (TypeError, ValueError):
+        if item_id not in weights:
             weight = 1
-        if weight > 0:
-            usable.append(item_id)
-            values.append(min(weight, 1000000))
+        else:
+            try:
+                weight = int(weights[item_id])
+            except (TypeError, ValueError):
+                # A malformed explicit weight is excluded rather than silently
+                # receiving an invented default chance.
+                continue
+        if isinstance(weights.get(item_id), bool) or weight <= 0:
+            continue
+        usable.append(item_id)
+        values.append(min(weight, 1000000))
     if not usable:
         return None
     return random.choices(usable, weights=values, k=1)[0]
