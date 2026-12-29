@@ -196,24 +196,56 @@ def _audit(guild_id, actor, title, detail):
 
 
 def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rollback):
-    """Commit a shop-workshop mutation and its bounded audit event in one snapshot."""
+    """Commit a shop mutation and its structured audit event in one snapshot."""
+    def external_audit(result):
+        writer = state.get("send_log")
+        if not callable(writer):
+            return
+        try:
+            _run_bot(writer(
+                guild_id,
+                title="🧰 Shop & Items mutation " + str(result),
+                description=str(details)[:800],
+                fields=[
+                    ("Action", str(action)[:80]),
+                    ("Actor", f"{actor} ({actor_id})"),
+                    ("Result", str(result)),
+                    ("Details", str(details)[:800]),
+                ],
+                category="shop_items",
+            ))
+        except Exception:
+            log.exception("External shop audit failed for guild %s (%s)", guild_id, result)
+
     if not (state.get("BD_UPSTASH_URL") and state.get("BD_UPSTASH_TOKEN")):
         rollback()
+        external_audit("failure")
         raise ValueError("Shop & Items changes require UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN. Configure both on Render first.")
     advanced = state.get("advanced_features_data")
     if not isinstance(advanced, dict):
         rollback()
+        external_audit("failure")
         raise RuntimeError("Advanced economy storage is unavailable.")
     root = advanced.setdefault("shop_item_audit_v1", {})
+    if not isinstance(root, dict):
+        rollback()
+        external_audit("failure")
+        raise RuntimeError("Shop audit history is malformed; no change was saved.")
     key = str(int(guild_id))
     previous = copy.deepcopy(root.get(key, []))
+    if not isinstance(previous, list):
+        rollback()
+        external_audit("failure")
+        raise RuntimeError("Shop audit history is malformed; no change was saved.")
     rows = root.setdefault(key, [])
     event = {
         "at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "guild_id": int(guild_id),
         "actor": str(actor)[:100],
         "actor_id": int(actor_id),
         "action": str(action)[:80],
         "details": str(details)[:1200],
+        "result": "success",
     }
     rows.append(event)
     del rows[:-500]
@@ -225,6 +257,7 @@ def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rol
             root[key] = previous
         else:
             root.pop(key, None)
+        external_audit("failure")
         raise
     send_log = state.get("send_log")
     if callable(send_log):
@@ -232,7 +265,7 @@ def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rol
             _run_bot(send_log(
                 guild_id, title="🧰 Shop & Items • " + str(action)[:180],
                 description=str(details)[:900],
-                fields=[("Admin", f"{actor} ({actor_id})"), ("Audit storage", "Upstash snapshot committed")],
+                fields=[("Admin", f"{actor} ({actor_id})"), ("Result", "success"), ("Details", str(details)[:800]), ("Audit storage", "Upstash snapshot committed")],
                 category="shop_items",
             ))
         except Exception:
@@ -282,6 +315,7 @@ def _shop_items(guild, state):
             f"<div class='field'><label>Buy price (Catnip)</label><input name='price' type='number' min='1' max='10000000' value='{max(1,int(item.get('price',1)))}' required></div>"
             f"<div class='field'><label>Sell-back price (Catnip)</label><input name='sell_price' type='number' min='0' max='10000000' value='{'' if sell_value is None else max(0,int(sell_value))}' placeholder='Default: 50% of buy price'></div>"
             f"<div class='field'><label>Category</label><input name='category' maxlength='40' value='{_esc('General' if item.get('category') == 'grow_a_garden' else item.get('category','General'))}' placeholder='General, Materials…'></div>"
+            f"<label class='toggle'><input type='checkbox' name='black_market_enabled'{' checked' if item.get('black_market_enabled', False) else ''}><span><b>Black Market eligible</b><small>Include this catalogue item in Cinnamon's rotating Black Market pool.</small></span></label>"
             f"<label class='toggle'><input type='checkbox' name='grow_a_garden_service'{' checked' if item.get('category') == 'grow_a_garden' or item.get('service_type') == 'grow_a_garden' else ''}><span><b>Grow a Garden service</b><small>Show this item in the Grow a Garden Services shop section and allow it to be linked to GAG service tickets.</small></span></label>"
             f"<div class='field'><label>Description</label><textarea name='description' maxlength='300' rows='3'>{_esc(item.get('description',''))}</textarea></div>"
             f"<div class='field'><label>Icon / emoji</label><input name='emoji' maxlength='8' value='{_esc(item.get('emoji','🐾'))}'></div></div>"
@@ -330,6 +364,7 @@ def _shop_items(guild, state):
         "<div class='field'><label>Buy price (Catnip)</label><input name='price' type='number' min='1' max='10000000' value='1000' required></div>"
         "<div class='field'><label>Sell-back price (Catnip)</label><input name='sell_price' type='number' min='0' max='10000000' placeholder='Default: 50% of buy price'></div>"
         "<div class='field'><label>Category</label><input name='category' maxlength='40' value='General'></div>"
+        "<label class='toggle'><input type='checkbox' name='black_market_enabled'><span><b>Black Market eligible</b><small>Include this catalogue item in Cinnamon's rotating Black Market pool.</small></span></label>"
         "<label class='toggle'><input type='checkbox' name='grow_a_garden_service'><span><b>Grow a Garden service</b><small>Show this item in the Grow a Garden Services shop section and allow it to be linked to GAG service tickets.</small></span></label>"
         "<div class='field'><label>Description</label><textarea name='description' maxlength='300' rows='3'></textarea></div>"
         "<div class='field'><label>Icon / emoji</label><input name='emoji' maxlength='8' value='🐾'></div></div>"
@@ -3654,6 +3689,7 @@ def dashboard_action():
                 "description": request.form.get("description", "")[:300],
                 "max_per_person": limit,
                 "shop_enabled": "shop_enabled" in request.form,
+                "black_market_enabled": "black_market_enabled" in request.form,
                 "pet_abilities_enabled": "pet_abilities_enabled" in request.form,
                 "pet_slots_reward": pet_slots_reward,
                 "craftable": "craftable" in request.form,
@@ -3681,6 +3717,7 @@ def dashboard_action():
                 f"{item_id}: {name}; " + (f"initial price={price} Catnip; " if action == "shop_item_add" else f"price {previous_price} -> {price} Catnip; ") + f"shop_enabled={updated['shop_enabled']}; craftable={updated['craftable']}; "
                 f"stock={'unlimited' if updated['stock_unlimited'] else updated['stock_quantity']}; expires_at={updated['expires_at'] or 'never'}; "
                 f"usable={updated['usable']}; reusable={updated['reusable']}; use_cooldown_seconds={updated['use_cooldown_seconds']}; "
+                f"black_market_enabled={updated['black_market_enabled']}; "
                 f"purchase_requirements={len(updated['purchase_requirements'])} sections; use_requirements={len(updated['use_requirements'])} sections; "
                 f"actions={len(updated['actions'])}; random_outcomes={len(updated['random_outcomes'])}.",
                 rollback_shop_item)
@@ -3695,7 +3732,7 @@ def dashboard_action():
             def rollback_shop_item_disable():
                 items[item_id] = before
             _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
-                "Item removed from shop", f"{item_id} is hidden from purchases; inventory, recipe and Mystery Box references remain intact.",
+                "Item removed from shop", f"{item_id} is hidden from purchases at last known price {int(before.get('price', 0) or 0)} Catnip; inventory, recipe and Mystery Box references remain intact.",
                 rollback_shop_item_disable)
             session["dashboard_notice"] = "Item hidden from the shop. Existing inventory and recipes were preserved."
         elif action == "shop_recipe_save":

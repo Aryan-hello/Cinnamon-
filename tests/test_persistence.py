@@ -142,6 +142,27 @@ class PersistenceBehaviorTests(unittest.TestCase):
         self.assertEqual(catalog, {})
         self.assertEqual(restart(ns)["ECONOMY_ITEMS"], {})
 
+    def test_black_market_eligibility_and_shop_audit_survive_restart(self):
+        ns = persistence_runtime()
+        ns["ECONOMY_ITEMS"]["fish"]["black_market_enabled"] = True
+        ns["advanced_features_data"]["shop_item_audit_v1"] = {
+            "11": [{
+                "guild_id": 11,
+                "actor_id": 42,
+                "action": "Item edited",
+                "details": "fish: price changed: 100 -> 200 Catnip",
+                "result": "success",
+            }]
+        }
+
+        restored = restart(ns)
+
+        self.assertTrue(restored["ECONOMY_ITEMS"]["fish"]["black_market_enabled"])
+        self.assertEqual(
+            restored["advanced_features_data"]["shop_item_audit_v1"]["11"][0]["result"],
+            "success",
+        )
+
     def test_saved_prices_below_default_floors_survive_restart(self):
         ns = persistence_runtime()
         ns["ECONOMY_ITEMS"]["fish"]["price"] = 1000
