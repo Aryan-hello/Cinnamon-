@@ -198,6 +198,12 @@ class PersistenceBehaviorTests(unittest.TestCase):
             "11": [{"guild_id": 11, "actor_id": 42, "action": "Black Market drop spawned",
                     "result": "success", "timestamp": 1000}]
         }
+        advanced["black_market_drop_cleanup_v1"] = {
+            "11": [{
+                "drop_id": "old-drop", "channel_id": 501, "message_id": 499,
+                "status": "expired", "message_deleted": False, "expiry_saved": False,
+            }]
+        }
 
         restored = restart(ns)
         saved = restored["advanced_features_data"]
@@ -212,6 +218,8 @@ class PersistenceBehaviorTests(unittest.TestCase):
         self.assertEqual(saved["black_market_drops_v1"]["11"]["purchase_counts"]["42"]["rare"], 1)
         self.assertEqual(saved["black_market_drops_v1"]["11"]["processed_interactions"], ["interaction-1"])
         self.assertEqual(saved["black_market_drop_audit_v1"]["11"][0]["result"], "success")
+        self.assertEqual(saved["black_market_drop_cleanup_v1"]["11"][0]["drop_id"], "old-drop")
+        self.assertEqual(saved["black_market_drop_cleanup_v1"]["11"][0]["message_id"], 499)
 
     def test_legacy_snapshots_keep_defaults_and_shop_price_migration(self):
         ns = persistence_runtime()
