@@ -61,6 +61,34 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn('current["category"] = "grow_a_garden"', self.runtime)
         self.assertIn('current["category"] = "grow_a_garden"', (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8"))
 
+    def test_black_market_item_configuration_uses_the_shared_catalogue(self):
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        self.assertIn('"black_market_enabled": bool(black_market_enabled)', economy)
+        self.assertIn('"per_member_limit": int(per_member_limit)', economy)
+        self.assertIn('name="black_market_enabled"', self.dashboard)
+        self.assertIn('name="per_member_limit"', self.dashboard)
+        self.assertIn('black_market_enabled', self.advanced)
+        self.assertIn('per_member_limit', self.advanced)
+
+    def test_black_market_dashboard_channel_and_manual_spawn_are_present(self):
+        access = (ROOT / "cinnamon_modules" / "command_access.py").read_text(encoding="utf-8")
+        setup = (ROOT / "cinnamon_modules" / "server_setup.py").read_text(encoding="utf-8")
+        drops = (ROOT / "cinnamon_modules" / "black_market_drops.py").read_text(encoding="utf-8")
+        self.assertIn('black_market_drop_config', self.dashboard)
+        self.assertIn('black_market_drop_spawn', self.dashboard)
+        self.assertIn('black_market_channel:', setup)
+        self.assertIn('("black_market_spawn"', access)
+        self.assertIn('name="black-market-spawn"', drops)
+        self.assertIn('tasks.loop(seconds=30)', drops)
+        self.assertIn('expires_at', drops)
+        self.assertIn('processed_interactions', drops)
+
+    def test_shop_audit_records_structured_prices_and_failure_results(self):
+        self.assertIn('"guild_id": int(guild_id)', self.dashboard)
+        self.assertIn('"result": "success"', self.dashboard)
+        self.assertIn('"old_price": previous_price', self.dashboard)
+        self.assertIn('"last_known_price": int(before.get("price", 0) or 0)', self.dashboard)
+
 
 if __name__ == "__main__":
     unittest.main()
