@@ -117,18 +117,34 @@ for _custom_recipe_id, _custom_recipe in ADVANCED_FEATURES.get(CUSTOM_RECIPE_KEY
         CRAFTING_RECIPES[str(_custom_recipe_id)] = dict(_custom_recipe)
 
 
+def _box_custom_config(guild_id: int, tier: str) -> dict:
+    root = ADVANCED_FEATURES.get("custom_box_rewards", {})
+    if not isinstance(root, dict):
+        return {}
+    cfg = root.get(f"{int(guild_id)}:{tier}", {})
+    return cfg if isinstance(cfg, dict) else {}
+
+
 def _box_reward_pool(guild_id: int, tier: str, pool_kind: str) -> list[str]:
-    """Return the active base + custom reward pool after administrator exclusions."""
+    """Return only valid shared-catalogue rewards from the configured pool."""
     if tier not in BOX_TIERS or pool_kind not in ("items", "materials", "rare_items"):
         return []
     if pool_kind == "rare_items" and tier != "common":
         return []
-    cfg = ADVANCED_FEATURES.get("custom_box_rewards", {}).get(f"{int(guild_id)}:{tier}", {})
-    disabled = set(str(x) for x in cfg.get(f"disabled_{pool_kind}", []))
+    cfg = _box_custom_config(guild_id, tier)
+    disabled_raw = cfg.get(f"disabled_{pool_kind}", [])
+    disabled = set(str(x) for x in disabled_raw) if isinstance(disabled_raw, (list, tuple, set)) else set()
     defaults = BOX_RARE_ITEM_POOL if pool_kind == "rare_items" else BOX_TIERS[tier].get(pool_kind, [])
+    if not isinstance(defaults, (list, tuple, set)):
+        defaults = []
+    extra_raw = cfg.get(pool_kind, [])
+    extra = extra_raw if isinstance(extra_raw, (list, tuple, set)) else []
     base = [str(x) for x in defaults if str(x) not in disabled]
-    extra = [str(x) for x in cfg.get(pool_kind, []) if str(x) not in disabled]
-    return list(dict.fromkeys(x for x in base + extra if x in ECONOMY_ITEMS))
+    custom = [str(x) for x in extra if str(x) not in disabled]
+    return list(dict.fromkeys(
+        item_id for item_id in base + custom
+        if isinstance(ECONOMY_ITEMS.get(item_id), dict)
+    ))
 
 
 def _weighted_box_choice(item_ids: list[str], weights: dict) -> str | None:
@@ -140,9 +156,15 @@ def _weighted_box_choice(item_ids: list[str], weights: dict) -> str | None:
     usable = []
     values = []
     for item_id in item_ids:
+        raw_weight = weights.get(item_id, 1)
+        if isinstance(raw_weight, bool):
+            continue
         try:
-            weight = int(weights.get(item_id, 1))
+            weight = int(raw_weight)
         except (TypeError, ValueError):
+            # An explicit malformed weight is excluded, not silently replaced.
+            if item_id in weights:
+                continue
             weight = 1
         if weight > 0:
             usable.append(item_id)
@@ -285,14 +307,40 @@ def _craft_embed(guild_id, user, recipe_id, quantity=1):
 
 async def craft_item(guild_id, user, recipe_id, quantity=1):
     recipe = CRAFTING_RECIPES.get(recipe_id)
-    if not recipe:
+    if not isinstance(recipe, dict):
         return False, "❌ I don't know that recipe. Use /craft to see the recipes."
-    quantity = max(1, min(int(quantity), 25))
+    raw_ingredients = recipe.get("ingredients")
+    output_id = str(recipe.get("output", "")).strip()
+    if (not isinstance(raw_ingredients, dict) or not raw_ingredients or len(raw_ingredients) > 20
+            or output_id not in ECONOMY_ITEMS or not isinstance(ECONOMY_ITEMS.get(output_id), dict)):
+        return False, "⚠️ This recipe is misconfigured. Ask an administrator to review its ingredients and output."
+    ingredients = {}
+    for raw_id, raw_needed in raw_ingredients.items():
+        ingredient_id = str(raw_id).strip()
+        if (not ingredient_id or ingredient_id == output_id
+                or ingredient_id not in ECONOMY_ITEMS
+                or not isinstance(ECONOMY_ITEMS.get(ingredient_id), dict)
+                or isinstance(raw_needed, bool)
+                or not (isinstance(raw_needed, int)
+                        or (isinstance(raw_needed, str) and raw_needed.strip().isdigit()))):
+            return False, "⚠️ This recipe is misconfigured: it references an invalid ingredient or quantity."
+        needed = int(raw_needed)
+        if not 1 <= needed <= 999:
+            return False, "⚠️ This recipe is misconfigured: ingredient quantities must be 1–999."
+        ingredients[ingredient_id] = needed
+    if isinstance(quantity, bool) or not (
+            isinstance(quantity, int)
+            or (isinstance(quantity, str) and quantity.strip().isdigit())
+    ):
+        return False, "❌ Craft quantity must be a whole number from 1 to 25."
+    quantity = int(quantity)
+    if not 1 <= quantity <= 25:
+        return False, "❌ Craft quantity must be a whole number from 1 to 25."
     lock = _CINNAMON_SHOP_LOCKS.setdefault((int(guild_id), int(user.id)), asyncio.Lock())
     async with lock:
         inv = economy_inventory_for(guild_id, user.id)
         missing = []
-        for item_id, needed in recipe["ingredients"].items():
+        for item_id, needed in ingredients.items():
             have = int(inv.get(item_id, 0))
             total = needed * quantity
             if have < total:
@@ -300,9 +348,9 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
                 missing.append(f"{item['emoji']} {item['name']}: need **{total}**, have **{have}**")
         if missing:
             return False, "❌ Not enough ingredients:\n" + "\n".join(missing)
-        output = ECONOMY_ITEMS[recipe["output"]]
+        output = ECONOMY_ITEMS[output_id]
         max_owned = int(output.get("max_per_person", 0))
-        if max_owned and int(inv.get(recipe["output"], 0)) + quantity > max_owned:
+        if max_owned and int(inv.get(output_id, 0)) + quantity > max_owned:
             return False, f"❌ You can own at most **{max_owned}× {output['name']}**."
         before_inventory = dict(inv)
         crafted_counts = ADVANCED_FEATURES.setdefault("crafted_counts", {})
@@ -313,7 +361,7 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
         preserved_all = (pet.get("ability") == "unbreakable_core"
                          and random.random() < float(pet.get("value", 0.0)))
         if not preserved_all:
-            for item_id, needed in recipe["ingredients"].items():
+            for item_id, needed in ingredients.items():
                 inv[item_id] = int(inv.get(item_id, 0)) - needed * quantity
                 if inv[item_id] <= 0:
                     inv.pop(item_id, None)
@@ -321,11 +369,11 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
         pet_fn = globals().get("_collectible_pet_ability")
         pet = pet_fn(guild_id, user.id) if callable(pet_fn) else {}
         if pet.get("ability") == "ingredient_refund" and random.random() < float(pet.get("value", 0.0)):
-            consumed = [item_id for item_id, needed in recipe["ingredients"].items() if int(needed) * quantity > 0]
+            consumed = [item_id for item_id, needed in ingredients.items() if int(needed) * quantity > 0]
             if consumed:
                 refunded_ingredient = random.choice(consumed)
                 inv[refunded_ingredient] = int(inv.get(refunded_ingredient, 0)) + 1
-        inv[recipe["output"]] = int(inv.get(recipe["output"], 0)) + quantity
+        inv[output_id] = int(inv.get(output_id, 0)) + quantity
         crafted_counts[key] = before_count + quantity
         try:
             saved = await bd_save_data()
@@ -391,8 +439,7 @@ async def prefix_craft(ctx, recipe: str = "", quantity: int = 1):
 def _weighted_reward(guild_id=None):
     """Roll a Common box outcome using server-configurable relative weights."""
     defaults = {kind: weight for weight, kind in MYSTERY_REWARDS}
-    custom = (ADVANCED_FEATURES.get("custom_box_rewards", {}).get(f"{int(guild_id)}:common", {})
-              if guild_id is not None else {})
+    custom = _box_custom_config(guild_id, "common") if guild_id is not None else {}
     configured = custom.get("category_weights", {}) if isinstance(custom, dict) else {}
     kinds = list(defaults)
     weights = []
@@ -477,7 +524,7 @@ async def _open_boxes_atomic(guild_id, user, tier, quantity):
 
 async def _open_one(guild_id, user, tier="common"):
     inv = economy_inventory_for(guild_id, user.id)
-    custom = ADVANCED_FEATURES.get("custom_box_rewards", {}).get(f"{int(guild_id)}:{tier}", {})
+    custom = _box_custom_config(guild_id, tier)
     tier_items = _box_reward_pool(guild_id, tier, "items")
     tier_materials = _box_reward_pool(guild_id, tier, "materials")
     reward_weights = custom.get("weights", {}) if isinstance(custom.get("weights", {}), dict) else {}
@@ -701,6 +748,9 @@ class BlackMarketView(discord.ui.View):
 @bot.tree.command(name="black-market", description="Visit Cinnamon's rotating Black Market")
 @app_commands.guild_only()
 async def black_market_cmd(interaction: discord.Interaction):
+    drop_opener = globals().get("_bm_open_current_drop")
+    if callable(drop_opener):
+        return await drop_opener(interaction)
     market = _market(interaction.guild.id)
     e = cinnamon_embed("🕶️ Cinnamon's Black Market", "A rotating market with limited stock. Listings change every day.", color=0x2F3136, user=interaction.user, footer=f"Black Market • {market['date']} • Daily rotation")
     lines=[]
@@ -713,6 +763,9 @@ async def black_market_cmd(interaction: discord.Interaction):
 @bot.command(name="blackmarket", aliases=["black-market"])
 @commands.guild_only()
 async def prefix_black_market(ctx):
+    drop_opener = globals().get("_bm_prefix_open_current_drop")
+    if callable(drop_opener):
+        return await drop_opener(ctx)
     market = _market(ctx.guild.id)
     lines=[]
     for item_id, listing in market["stock"].items():

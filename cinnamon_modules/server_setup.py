@@ -404,9 +404,13 @@ def _all_leaf_commands() -> list:
     return sorted(leaves, key=lambda c: _command_path(c).lower())
 
 
-@bot.tree.command(name="setup", description="Guided first-time setup: create Cinnamon's channels and configure logging")
+@bot.tree.command(name="setup", description="Set up Cinnamon channels, logs and Black Market drops")
 @app_commands.guild_only()
-async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: discord.TextChannel | None = None):
+@app_commands.describe(
+    hangry_games_channel="Optional public channel for Hangry Games",
+    black_market_channel="Public general chat channel for 20-minute Black Market drops",
+)
+async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: discord.TextChannel | None = None, black_market_channel: discord.TextChannel | None = None):
     # Do the permission checks inside the command instead of decorator checks.
     # This guarantees that /setup is actually invokable and lets Cinnamon give
     # a useful error instead of Discord silently rejecting the interaction.
@@ -415,6 +419,8 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
         return await interaction.response.send_message("🐾 /setup can only be used inside a server.", ephemeral=True)
     if hangry_games_channel is not None and hangry_games_channel.guild.id != guild.id:
         return await interaction.response.send_message("🐈 Choose a channel in this server.", ephemeral=True)
+    if black_market_channel is not None and black_market_channel.guild.id != guild.id:
+        return await interaction.response.send_message("🐈 Choose a Black Market channel in this server.", ephemeral=True)
     user_perms = interaction.user.guild_permissions
     access = globals().get("cinnamon_command_access_decision")
     role_decision = access(interaction.user, "general_commands") if callable(access) else None
@@ -560,6 +566,35 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
         social["auto_enabled"] = True
         social["setup_configured"] = True
     social.setdefault("next_at", time.time() + random.randint(3600, 7200))
+
+    # Black Market drops use a public general chat channel selected per guild.
+    bm_root = advanced_features_data.get("black_market_drop_config_v1")
+    if not isinstance(bm_root, dict):
+        bm_root = {}
+        advanced_features_data["black_market_drop_config_v1"] = bm_root
+    bm_key = str(guild.id)
+    previous_bm_config = __import__("copy").deepcopy(bm_root.get(bm_key))
+    try:
+        previous_bm_channel_id = int((previous_bm_config or {}).get("channel_id", 0) or 0) if isinstance(previous_bm_config, dict) else 0
+    except (TypeError, ValueError):
+        previous_bm_channel_id = 0
+    previous_bm_channel = guild.get_channel(previous_bm_channel_id) if previous_bm_channel_id else None
+    chosen_bm_channel = black_market_channel or previous_bm_channel
+    if chosen_bm_channel is None:
+        chosen_bm_channel = next((ch for ch in guild.text_channels
+                                  if ch.name.lower() in {"general", "general-chat", "chat"}),
+                                 channels["cinnamon-games"])
+    bm_permissions = chosen_bm_channel.permissions_for(guild.me)
+    public_permissions = chosen_bm_channel.permissions_for(guild.default_role)
+    if not bm_permissions.send_messages or not bm_permissions.embed_links or not public_permissions.view_channel:
+        raise RuntimeError("The Black Market channel must be public and allow Cinnamon to send messages and embeds.")
+    bm_root[bm_key] = {"channel_id": int(chosen_bm_channel.id)}
+    if not await bd_save_data():
+        if previous_bm_config is None:
+            bm_root.pop(bm_key, None)
+        else:
+            bm_root[bm_key] = previous_bm_config
+        raise RuntimeError("Black Market channel settings could not be saved to durable storage.")
     welcome_config[guild.id] = {
         "channel_id": channels["cinnamon-welcome"].id,
         "message": "🐾 Welcome {member} to **{server}**! Cinnamon hopes you brought snacks.",
@@ -586,7 +621,8 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
         log.exception("/setup automatic recall failed in guild %s", guild.id)
     await send_log(guild.id, title="⚙️ Cinnamon setup applied", category="setup",
                    fields=[("Main logs", channels["cinnamon-logs"].mention), ("Economy logs", channels["cinnamon-economy"].mention),
-                           ("Hangry logs", channels["cinnamon-hangry"].mention), ("AI channel", channels["cinnamon-ai"].mention)])
+                           ("Hangry logs", channels["cinnamon-hangry"].mention), ("AI channel", channels["cinnamon-ai"].mention),
+                           ("Black Market drops", chosen_bm_channel.mention)])
     await send_log(guild.id, title="🧭 Dashboard audit • Cinnamon setup applied", category="dashboard",
                    description="The guided /setup flow configured Cinnamon's channels and logging routes.",
                    fields=[("Dashboard audit log", channels["cinnamon-dashboard-logs"].mention),

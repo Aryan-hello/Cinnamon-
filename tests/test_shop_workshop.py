@@ -33,7 +33,7 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn("UPSTASH_REDIS_REST_URL", self.dashboard)
         self.assertIn("UPSTASH_REDIS_REST_TOKEN", self.dashboard)
         self.assertIn("shop_item_audit_v1", self.dashboard)
-        self.assertIn('"Audit storage", "Upstash snapshot committed"', self.dashboard)
+        self.assertIn('"Audit storage", str(storage_note)', self.dashboard)
         self.assertIn('"shop_items"', self.dashboard)
 
     def test_crafting_recipe_definitions_are_restored_after_snapshot_load(self):
@@ -58,8 +58,47 @@ class ShopWorkshopSourceTests(unittest.TestCase):
     def test_legacy_catalogue_migrates_gag_services_without_overriding_saved_choices(self):
         self.assertIn("Saved catalogs are authoritative", self.runtime)
         self.assertIn("if saved_items and isinstance(gag_defaults, dict):", self.runtime)
-        self.assertIn('current["category"] = "grow_a_garden"', self.runtime)
-        self.assertIn('current["category"] = "grow_a_garden"', (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8"))
+        self.assertIn('if "category" not in current:', self.runtime)
+        self.assertIn('if current.get("category") == "grow_a_garden":', self.runtime)
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        self.assertIn('if "category" not in current:', economy)
+        self.assertIn('if current.get("category") == "grow_a_garden":', economy)
+
+    def test_black_market_item_configuration_uses_the_shared_catalogue(self):
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        self.assertIn('"black_market_enabled": bool(black_market_enabled)', economy)
+        self.assertIn('"per_member_limit": int(per_member_limit)', economy)
+        self.assertIn("name='black_market_enabled'", self.dashboard)
+        self.assertIn("name='per_member_limit'", self.dashboard)
+        drops = (ROOT / "cinnamon_modules" / "black_market_drops.py").read_text(encoding="utf-8")
+        self.assertIn('black_market_enabled', drops)
+        self.assertIn('per_member_limit', drops)
+
+    def test_black_market_dashboard_channel_and_manual_spawn_are_present(self):
+        access = (ROOT / "cinnamon_modules" / "command_access.py").read_text(encoding="utf-8")
+        setup = (ROOT / "cinnamon_modules" / "server_setup.py").read_text(encoding="utf-8")
+        drops = (ROOT / "cinnamon_modules" / "black_market_drops.py").read_text(encoding="utf-8")
+        self.assertIn('black_market_drop_config', self.dashboard)
+        self.assertIn('black_market_drop_spawn', self.dashboard)
+        self.assertIn('black_market_channel:', setup)
+        self.assertIn('("black_market_spawn"', access)
+        self.assertIn('name="black-market-spawn"', drops)
+        self.assertIn('tasks.loop(seconds=30)', drops)
+        self.assertIn('expires_at', drops)
+        self.assertIn('processed_interactions', drops)
+
+    def test_recall_preserves_shared_item_flags_and_black_market_limits(self):
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        self.assertIn("clean_item = dict(item)", economy)
+        self.assertIn('clean_item["per_member_limit"]', economy)
+        self.assertIn('clean_item["black_market_enabled"]', economy)
+        self.assertIn('if current is None and not isinstance(snapshot_items, dict):', economy)
+
+    def test_shop_audit_records_structured_prices_and_failure_results(self):
+        self.assertIn('"guild_id": int(guild_id)', self.dashboard)
+        self.assertIn('"result": "success"', self.dashboard)
+        self.assertIn('"old_price": previous_price', self.dashboard)
+        self.assertIn('"last_known_price": int(before.get("price", 0) or 0)', self.dashboard)
 
 
 if __name__ == "__main__":

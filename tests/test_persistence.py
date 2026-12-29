@@ -58,6 +58,8 @@ def persistence_runtime():
 def restart(source):
     snapshot = json.loads(json.dumps(source["_bd_encode"]()))
     restored = persistence_runtime()
+    if "GAG_SERVICE_ITEMS" in source:
+        restored["GAG_SERVICE_ITEMS"] = copy.deepcopy(source["GAG_SERVICE_ITEMS"])
     restored["_bd_decode"](snapshot)
     return restored
 
@@ -155,6 +157,69 @@ class PersistenceBehaviorTests(unittest.TestCase):
         self.assertEqual(restored["ECONOMY_ITEMS"], ns["ECONOMY_ITEMS"])
         self.assertEqual(restored["ECONOMY_ITEMS"]["fish"]["price"], 1000)
         self.assertEqual(restored["ECONOMY_ITEMS"]["small_box"]["price"], 50)
+
+    def test_saved_grow_a_garden_opt_out_survives_restart(self):
+        ns = persistence_runtime()
+        ns["GAG_SERVICE_ITEMS"] = {
+            "gag_nightmare": {
+                "name": "Nightmare Service", "price": 1500,
+                "category": "grow_a_garden", "service_type": "grow_a_garden",
+            }
+        }
+        ns["ECONOMY_ITEMS"]["gag_nightmare"] = {
+            "name": "Nightmare Service", "price": 1500, "category": "General",
+        }
+
+        restored = restart(ns)
+        item = restored["ECONOMY_ITEMS"]["gag_nightmare"]
+
+        self.assertEqual(item["category"], "General")
+        self.assertNotIn("service_type", item)
+
+    def test_black_market_channel_scheduler_drop_and_member_caps_survive_restart(self):
+        ns = persistence_runtime()
+        advanced = ns["advanced_features_data"]
+        advanced["black_market_drop_config_v1"] = {"11": {"channel_id": 501}}
+        advanced["black_market_drop_scheduler_v1"] = {"11": {"last_drop_date": "2026-12-29"}}
+        advanced["black_market_drops_v1"] = {
+            "11": {
+                "drop_id": "drop-123",
+                "channel_id": 501,
+                "message_id": 502,
+                "spawned_at": 1000,
+                "expires_at": 2200,
+                "status": "active",
+                "items": {"rare": {"price": 100, "quantity": 2, "per_member_limit": 1}},
+                "purchase_counts": {"42": {"rare": 1}},
+                "processed_interactions": ["interaction-1"],
+            }
+        }
+        advanced["black_market_drop_audit_v1"] = {
+            "11": [{"guild_id": 11, "actor_id": 42, "action": "Black Market drop spawned",
+                    "result": "success", "timestamp": 1000}]
+        }
+        advanced["black_market_drop_cleanup_v1"] = {
+            "11": [{
+                "drop_id": "old-drop", "channel_id": 501, "message_id": 499,
+                "status": "expired", "message_deleted": False, "expiry_saved": False,
+            }]
+        }
+
+        restored = restart(ns)
+        saved = restored["advanced_features_data"]
+
+        self.assertEqual(saved["black_market_drop_config_v1"]["11"]["channel_id"], 501)
+        self.assertEqual(saved["black_market_drop_scheduler_v1"]["11"]["last_drop_date"], "2026-12-29")
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["drop_id"], "drop-123")
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["channel_id"], 501)
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["message_id"], 502)
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["spawned_at"], 1000)
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["expires_at"], 2200)
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["purchase_counts"]["42"]["rare"], 1)
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["processed_interactions"], ["interaction-1"])
+        self.assertEqual(saved["black_market_drop_audit_v1"]["11"][0]["result"], "success")
+        self.assertEqual(saved["black_market_drop_cleanup_v1"]["11"][0]["drop_id"], "old-drop")
+        self.assertEqual(saved["black_market_drop_cleanup_v1"]["11"][0]["message_id"], 499)
 
     def test_legacy_snapshots_keep_defaults_and_shop_price_migration(self):
         ns = persistence_runtime()

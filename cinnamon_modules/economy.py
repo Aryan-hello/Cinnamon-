@@ -1369,18 +1369,57 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
             economy_income_roles[guild.id] = {int(r): cfg for r, cfg in snapshot_income.items()}
     snapshot_custom = latest.get("custom_box_rewards")
     if isinstance(snapshot_custom, dict):
-        target_custom = ADVANCED_FEATURES.setdefault("custom_box_rewards", {})
+        target_custom = ADVANCED_FEATURES.get("custom_box_rewards")
+        if not isinstance(target_custom, dict):
+            target_custom = {}
+            ADVANCED_FEATURES["custom_box_rewards"] = target_custom
         for tier, pools in snapshot_custom.items():
             if tier not in BOX_TIERS or not isinstance(pools, dict):
                 continue
             key = f"{guild.id}:{tier}"
-            clean = {kind: list(dict.fromkeys(str(item) for item in pools.get(kind, []) if str(item) in ECONOMY_ITEMS)) for kind in ("items", "materials")}
+            clean = {
+                kind: list(dict.fromkeys(
+                    str(item) for item in pools.get(kind, [])
+                    if isinstance(pools.get(kind, []), (list, tuple, set))
+                    and isinstance(ECONOMY_ITEMS.get(str(item)), dict)
+                ))
+                for kind in ("items", "materials", "rare_items")
+            }
+            raw_weights = pools.get("weights", {})
+            if isinstance(raw_weights, dict):
+                clean["weights"] = {
+                    str(item_id): max(1, min(1000000, int(weight)))
+                    for item_id, weight in raw_weights.items()
+                    if str(item_id) in ECONOMY_ITEMS and str(weight).lstrip("-").isdigit()
+                    and not isinstance(weight, bool) and int(weight) > 0
+                }
+            raw_category_weights = pools.get("category_weights", {})
+            if isinstance(raw_category_weights, dict):
+                valid_categories = {
+                    str(kind) for _weight, kind in globals().get("MYSTERY_REWARDS", [])
+                }
+                clean["category_weights"] = {
+                    str(category): max(1, min(1000000, int(weight)))
+                    for category, weight in raw_category_weights.items()
+                    if str(category) in valid_categories
+                    and str(weight).lstrip("-").isdigit()
+                    and not isinstance(weight, bool) and int(weight) > 0
+                }
             if merge_only:
-                existing = target_custom.setdefault(key, {"items": [], "materials": []})
-                for kind in ("items", "materials"):
+                existing = target_custom.setdefault(key, {"items": [], "materials": [], "rare_items": []})
+                if not isinstance(existing, dict):
+                    existing = {"items": [], "materials": [], "rare_items": []}
+                    target_custom[key] = existing
+                for kind in ("items", "materials", "rare_items"):
                     existing.setdefault(kind, [])
+                    if not isinstance(existing[kind], list):
+                        existing[kind] = []
                     for item_id in clean[kind]:
-                        if item_id not in existing[kind]: existing[kind].append(item_id)
+                        if item_id not in existing[kind]:
+                            existing[kind].append(item_id)
+                for weight_key in ("weights", "category_weights"):
+                    if weight_key in clean:
+                        existing[weight_key] = clean[weight_key]
             else:
                 target_custom[key] = clean
     snapshot_items = latest.get("items")
@@ -1388,30 +1427,49 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
         restored_items = {}
         for item_id, item in snapshot_items.items():
             if isinstance(item, dict):
-                restored_items[str(item_id)] = {
+                clean_item = dict(item)  # Keep shared-catalogue metadata such as GAG and Black Market flags.
+                clean_item.update({
                     "name": str(item.get("name", item_id))[:80],
                     "price": max(1, int(item.get("price", 1))),
                     "emoji": str(item.get("emoji", "🐾"))[:8],
                     "description": str(item.get("description", ""))[:300],
                     "max_per_person": max(0, int(item.get("max_per_person", 0))),
                     "shop_enabled": bool(item.get("shop_enabled", True)),
-                }
+                })
+                if "per_member_limit" in item:
+                    try:
+                        clean_item["per_member_limit"] = max(0, min(999999, int(item.get("per_member_limit", 0) or 0)))
+                    except (TypeError, ValueError):
+                        clean_item["per_member_limit"] = 0
+                if "black_market_enabled" in item:
+                    raw_enabled = item.get("black_market_enabled")
+                    clean_item["black_market_enabled"] = (
+                        raw_enabled is True or raw_enabled == 1
+                        or (isinstance(raw_enabled, str) and raw_enabled.strip().lower() in {"true", "yes", "1"})
+                    )
+                restored_items[str(item_id)] = clean_item
         if merge_only:
             for item_id, item in restored_items.items():
                 ECONOMY_ITEMS.setdefault(item_id, item)
         else:
             ECONOMY_ITEMS.clear()
             ECONOMY_ITEMS.update(restored_items)
-    # Preserve and migrate built-in Grow a Garden services when restoring
-    # older snapshots, including snapshots that have the item but lack its
-    # category metadata (which would hide it from the GAG shop section).
+    # Older backups without an item catalogue receive the bundled GAG defaults.
+    # Once an item catalogue exists, its omissions and explicit opt-outs are authoritative.
     for gag_id, gag_item in GAG_SERVICE_ITEMS.items():
-        current = ECONOMY_ITEMS.setdefault(gag_id, dict(gag_item))
+        current = ECONOMY_ITEMS.get(gag_id)
+        if current is None and not isinstance(snapshot_items, dict):
+            current = ECONOMY_ITEMS.setdefault(gag_id, dict(gag_item))
         if isinstance(current, dict):
             for field, value in gag_item.items():
-                current.setdefault(field, value)
-            current["category"] = "grow_a_garden"
-            current.setdefault("service_type", "grow_a_garden")
+                if field not in {"category", "service_type"}:
+                    current.setdefault(field, value)
+            if "category" not in current:
+                current["category"] = "grow_a_garden"
+            if current.get("category") == "grow_a_garden":
+                current.setdefault("service_type", "grow_a_garden")
+            elif current.get("service_type") == "grow_a_garden":
+                current.pop("service_type", None)
 
     snapshot_quests = latest.get("quests")
     if isinstance(snapshot_quests, dict):
@@ -1656,27 +1714,59 @@ async def economy_item_remove_cmd(interaction: discord.Interaction, member: disc
     await cinnamon_send(interaction, f"✅ Removed **{removed}× {data['emoji']} {data['name']}** from {member.mention}.", ephemeral=True)
 
 
-async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollback):
-    """Persist a catalogue mutation and its audit event as one recoverable snapshot."""
+async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollback, metadata=None):
+    """Persist structured shop audit metadata or roll the catalogue back."""
     import copy as _shop_copy
     import datetime as _shop_datetime
+
+    metadata = dict(metadata or {})
+    actor_id = int(getattr(actor, "id", 0) or 0)
+
+    async def emit(result, note):
+        writer = globals().get("send_log")
+        if callable(writer):
+            try:
+                fields = [("Guild", str(guild_id)), ("Actor", f"{actor} ({actor_id})"),
+                          ("Result", str(result)), ("Audit storage", str(note))]
+                for field in ("old_price", "new_price", "last_known_price"):
+                    if metadata.get(field) is not None:
+                        fields.append((field.replace("_", " ").title(), f"{int(metadata[field])} Catnip"))
+                await writer(guild_id, title="🧰 Shop & Items • " + str(action)[:160],
+                             description=str(details)[:900], fields=fields, category="shop_items")
+            except Exception:
+                log.exception("Shop audit delivery failed for guild %s", guild_id)
 
     advanced = globals().get("advanced_features_data")
     if not isinstance(advanced, dict):
         rollback()
+        await emit("failure", "Shop audit storage is unavailable")
         raise RuntimeError("Shop audit storage is unavailable.")
+    if not (globals().get("BD_UPSTASH_URL") and globals().get("BD_UPSTASH_TOKEN")):
+        rollback()
+        await emit("failure", "Upstash credentials unavailable")
+        raise RuntimeError("Shop changes require configured Upstash storage.")
 
-    root = advanced.setdefault("shop_item_audit_v1", {})
+    root_had = "shop_item_audit_v1" in advanced
+    root_before = _shop_copy.deepcopy(advanced.get("shop_item_audit_v1"))
+    root = advanced.get("shop_item_audit_v1")
+    if not isinstance(root, dict):
+        root = {}
+        advanced["shop_item_audit_v1"] = root
     key = str(int(guild_id))
-    previous = _shop_copy.deepcopy(root.get(key, []))
-    rows = root.setdefault(key, [])
-    actor_id = int(getattr(actor, "id", 0) or 0)
+    previous = _shop_copy.deepcopy(root.get(key))
+    rows = root.get(key)
+    if not isinstance(rows, list):
+        rows = []
+        root[key] = rows
+
+    timestamp = _shop_datetime.datetime.now(_shop_datetime.timezone.utc).isoformat()
     rows.append({
-        "at": _shop_datetime.datetime.now(_shop_datetime.timezone.utc).isoformat(),
-        "actor": str(actor)[:100],
-        "actor_id": actor_id,
-        "action": str(action)[:80],
+        "guild_id": int(guild_id), "timestamp": timestamp, "at": timestamp,
+        "actor": str(actor)[:100], "actor_id": actor_id,
+        "action": str(action)[:80], "result": "success",
         "details": str(details)[:1200],
+        **{field: metadata.get(field) for field in ("old_price", "new_price", "last_known_price")
+           if metadata.get(field) is not None},
     })
     del rows[:-500]
     try:
@@ -1685,36 +1775,37 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
             raise RuntimeError("The durable catalogue snapshot was not confirmed.")
     except Exception:
         rollback()
-        if previous:
-            root[key] = previous
+        if root_had:
+            advanced["shop_item_audit_v1"] = root_before
         else:
-            root.pop(key, None)
+            advanced.pop("shop_item_audit_v1", None)
+        await emit("failure", "Upstash snapshot save failed")
         raise
     return True
-
 
 @economy_group.command(name="add-item-shop", description="Admin: add an item to the Catnip shop")
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(item_id="Unique shop ID", name="Item name", price="Price in Catnip", description="Optional item description", per_person_limit="Optional maximum quantity one member can own", emoji="Optional emoji")
-async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: str, name: str, price: app_commands.Range[int, 1, 10000000], description: str | None = None, per_person_limit: int | None = None, emoji: str = "🐾"):
+@app_commands.describe(item_id="Unique shop ID", name="Item name", price="Price in Catnip", description="Optional item description", per_person_limit="Optional normal inventory ownership cap", emoji="Optional emoji", black_market_enabled="Include this item in public Black Market drops", per_member_limit="Maximum purchases per member per drop; 0 means unlimited")
+async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: str, name: str, price: app_commands.Range[int, 1, 10000000], description: str | None = None, per_person_limit: int | None = None, emoji: str = "🐾", black_market_enabled: bool = False, per_member_limit: app_commands.Range[int, 0, 999999] = 0):
     item_id = re.sub(r"[^a-z0-9_-]", "", item_id.lower())[:32]
     if not item_id or item_id in ECONOMY_ITEMS:
         await cinnamon_send(interaction, "❌ That item ID is invalid or already exists.", ephemeral=True)
         return
-    ECONOMY_ITEMS[item_id] = {"name": name[:80], "price": int(price), "emoji": emoji[:8] or "🐾", "description": (description or "No description provided.")[:300], "max_per_person": int(per_person_limit or 0)}
+    ECONOMY_ITEMS[item_id] = {"name": name[:80], "price": int(price), "emoji": emoji[:8] or "🐾", "description": (description or "No description provided.")[:300], "max_per_person": int(per_person_limit or 0), "black_market_enabled": bool(black_market_enabled), "per_member_limit": int(per_member_limit)}
     def rollback_shop_add():
         ECONOMY_ITEMS.pop(item_id, None)
     try:
         await _economy_shop_catalog_commit(
             interaction.guild.id, interaction.user, "Item created",
-            f"{item_id}: {name[:80]}; initial price={int(price)} Catnip; shop_enabled=true.",
+            f"{item_id}: {name[:80]}; initial price={int(price)} Catnip; shop_enabled=true; black_market_enabled={bool(black_market_enabled)}; per_member_limit={int(per_member_limit)}.",
             rollback_shop_add,
+            metadata={"new_price": int(price)},
         )
     except Exception:
         log.exception("Could not persist new shop item %s", item_id)
         return await cinnamon_send(interaction, "The item was not added because its catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(interaction.guild.id, title="🛒 Shop item added", fields=[("Action","Added"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",name[:80]),("Initial price",f"{int(price)} Catnip"),("Emoji",emoji[:8] or "🐾"),("Description",(description or "No description provided.")[:300]),("Per-person limit",str(int(per_person_limit or 0))),("Shop enabled","true")])
+    await economy_log(interaction.guild.id, title="🛒 Shop item added", fields=[("Action","Added"),("Actor", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",name[:80]),("Initial price",f"{int(price)} Catnip"),("New Price",f"{int(price)} Catnip"),("Result","success"),("Emoji",emoji[:8] or "🐾"),("Description",(description or "No description provided.")[:300]),("Per-person limit",str(int(per_person_limit or 0))),("Black Market eligible",str(bool(black_market_enabled)).lower()),("Per-member limit per drop",str(int(per_member_limit))),("Shop enabled","true")])
     await cinnamon_send(interaction, f"✅ Added **{emoji} {name}** (`{item_id}`) to the shop.", ephemeral=True)
 
 
@@ -1737,8 +1828,8 @@ async def autocomplete_shop_item_ids(interaction: discord.Interaction, current: 
 @app_commands.autocomplete(item_id=autocomplete_shop_item_ids)
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(item_id="Item ID to edit", name="New name", price="New price", description="New description", per_person_limit="New per-person limit; 0 means unlimited", emoji="New emoji")
-async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: str, name: str | None = None, price: int | None = None, description: str | None = None, per_person_limit: int | None = None, emoji: str | None = None):
+@app_commands.describe(item_id="Item ID to edit", name="New name", price="New price", description="New description", per_person_limit="New normal ownership limit", emoji="New emoji", black_market_enabled="Include in public Black Market drops", per_member_limit="Maximum purchases per member per drop; 0 means unlimited")
+async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: str, name: str | None = None, price: int | None = None, description: str | None = None, per_person_limit: int | None = None, emoji: str | None = None, black_market_enabled: bool | None = None, per_member_limit: app_commands.Range[int, 0, 999999] | None = None):
     import copy as _shop_copy
 
     item_id = item_id.lower().strip()
@@ -1746,7 +1837,7 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     if item is None:
         await cinnamon_send(interaction, "❌ That shop item doesn't exist.", ephemeral=True)
         return
-    if all(x is None for x in (name, price, description, per_person_limit, emoji)):
+    if all(x is None for x in (name, price, description, per_person_limit, emoji, black_market_enabled, per_member_limit)):
         await cinnamon_send(interaction, "❌ Choose at least one property to edit.", ephemeral=True)
         return
     if price is not None and not 1 <= price <= 10000000:
@@ -1758,10 +1849,12 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     if description is not None: item["description"] = description[:300]
     if per_person_limit is not None: item["max_per_person"] = int(per_person_limit)
     if emoji is not None: item["emoji"] = emoji[:8] or "🐾"
+    if black_market_enabled is not None: item["black_market_enabled"] = bool(black_market_enabled)
+    if per_member_limit is not None: item["per_member_limit"] = int(per_member_limit)
     new_price = int(item.get("price", 0) or 0)
     price_detail = f"price changed: {old_price} → {new_price} Catnip" if old_price != new_price else f"price unchanged: {new_price} Catnip"
     changed = []
-    for field in ("name", "description", "max_per_person", "emoji"):
+    for field in ("name", "description", "max_per_person", "emoji", "black_market_enabled", "per_member_limit"):
         if before.get(field) != item.get(field):
             changed.append(field)
     if old_price != new_price:
@@ -1774,11 +1867,12 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
             interaction.guild.id, interaction.user, "Item edited",
             f"{item_id}: {price_detail}; changed_fields={', '.join(changed) or 'none'}.",
             rollback_shop_edit,
+            metadata={"old_price": old_price, "new_price": new_price},
         )
     except Exception:
         log.exception("Could not persist shop item edit %s", item_id)
         return await cinnamon_send(interaction, "The item changes were rolled back because the catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(interaction.guild.id, title="✏️ Shop item edited", fields=[("Action","Edited"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",item.get("name",item_id)),("Price change",f"{old_price} → {new_price} Catnip"),("Emoji",item.get("emoji","🐾")),("Description",item.get("description","")[:300]),("Per-person limit",str(int(item.get("max_per_person",0)))),("Shop enabled",str(bool(item.get("shop_enabled",True))).lower())])
+    await economy_log(interaction.guild.id, title="✏️ Shop item edited", fields=[("Action","Edited"),("Actor", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",item.get("name",item_id)),("Price change",f"{old_price} → {new_price} Catnip"),("Old Price",f"{old_price} Catnip"),("New Price",f"{new_price} Catnip"),("Result","success"),("Emoji",item.get("emoji","🐾")),("Description",item.get("description","")[:300]),("Per-person limit",str(int(item.get("max_per_person",0)))),("Black Market eligible",str(bool(item.get("black_market_enabled",False))).lower()),("Per-member limit per drop",str(int(item.get("per_member_limit",0) or 0))),("Shop enabled",str(bool(item.get("shop_enabled",True))).lower())])
     await cinnamon_send(interaction, f"✅ Updated **{item['emoji']} {item['name']}** (`{item_id}`).", ephemeral=True)
 
 
@@ -1814,11 +1908,12 @@ async def economy_remove_item_shop_cmd(interaction: discord.Interaction, item_id
             guild_id, interaction.user, "Item removed",
             f"{item_id}: removed {before_item.get('name', item_id)}; last price={int(before_item.get('price', 1))} Catnip; inventory_copies_removed={removed_inventory}; remove_from_inventories={bool(remove_from_inventories)}.",
             rollback_shop_remove,
+            metadata={"last_known_price": int(before_item.get("price", 1) or 0)},
         )
     except Exception:
         log.exception("Could not persist shop item removal %s", item_id)
         return await cinnamon_send(interaction, "The item was not removed because the catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(guild_id, title="🗑️ Shop item removed", fields=[("Action","Removed"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",before_item.get("name",item_id)),("Last price",f"{int(before_item.get('price',1))} Catnip"),("Emoji",before_item.get("emoji","🐾")),("Description",before_item.get("description","")[:300]),("Per-person limit",str(int(before_item.get("max_per_person",0)))),("Inventory copies removed",str(removed_inventory)),("Removed from inventories",str(bool(remove_from_inventories)).lower())])
+    await economy_log(guild_id, title="🗑️ Shop item removed", fields=[("Action","Removed"),("Actor", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",before_item.get("name",item_id)),("Last price",f"{int(before_item.get('price',1))} Catnip"),("Last Known Price",f"{int(before_item.get('price',1))} Catnip"),("Result","success"),("Emoji",before_item.get("emoji","🐾")),("Description",before_item.get("description","")[:300]),("Per-person limit",str(int(before_item.get("max_per_person",0)))),("Inventory copies removed",str(removed_inventory)),("Removed from inventories",str(bool(remove_from_inventories)).lower())])
     await cinnamon_send(interaction, f"🗑️ Removed **{before_item.get('name', item_id)}** from the shop. " + (f"Also removed **{removed_inventory}** copies from inventories." if remove_from_inventories else "Existing inventory copies were kept."), ephemeral=True)
 
 

@@ -474,6 +474,7 @@ _CINNAMON_MODULES = (
     "economy.py",
     "shop_items_runtime.py",  # Dashboard-configured item requirements, actions, outcomes and /use.
     "advanced_economy.py",
+    "black_market_drops.py",  # Public 20-minute Black Market drops and durable expiry.
     "economy_marketplace.py",  # Member-to-member escrow trading and marketplace.
     "quests.py",
     "achievements.py",

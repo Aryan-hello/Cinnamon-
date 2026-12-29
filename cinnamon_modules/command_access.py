@@ -14,6 +14,7 @@ import types as _cca_types
 _CCA_SLOT_LABELS = (
     ("catnip_adjust", "Catnip Add / Remove", "High-impact Catnip balance changes."),
     ("economy_changes", "Economy Changes", "Shop, trading, marketplace and economy configuration (not Catnip adjustment)."),
+    ("black_market_spawn", "Black Market Spawn", "Manually publish a 20-minute Black Market drop."),
     ("role_changes", "Role Changes", "Role assignment and role-management commands."),
     ("moderation", "Moderation", "Warnings, timeouts, kicks, bans and moderation settings."),
     ("giveaways", "Giveaway Management", "Create, edit, end and reroll giveaways."),
@@ -37,6 +38,8 @@ def cinnamon_command_access_slot(command_name):
         t in tokens for t in ("addcatnip", "removecatnip", "grantcatnip", "takecatnip")
     ):
         return "catnip_adjust"
+    if "black" in tokens and "market" in tokens and any(t in tokens for t in ("spawn", "drop")):
+        return "black_market_spawn"
     if any(t in tokens for t in ("role", "roles", "temprole", "levelrole", "rolebonus", "roleincome", "reactionrole", "autorole")):
         return "role_changes"
     if any(t in tokens for t in ("moderation", "moderate", "mod", "ban", "kick", "timeout", "warn", "purge", "mute", "unmute")):

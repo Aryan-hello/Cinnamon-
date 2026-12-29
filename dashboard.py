@@ -195,49 +195,69 @@ def _audit(guild_id, actor, title, detail):
 
 
 
-def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rollback):
-    """Commit a shop-workshop mutation and its bounded audit event in one snapshot."""
-    if not (state.get("BD_UPSTASH_URL") and state.get("BD_UPSTASH_TOKEN")):
-        rollback()
-        raise ValueError("Shop & Items changes require UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN. Configure both on Render first.")
+def _shop_workshop_commit(state, guild_id, actor, actor_id, action, details, rollback, metadata=None):
+    """Commit a catalogue mutation and structured audit record or restore state."""
+    metadata = dict(metadata or {})
+
+    def emit(result, storage_note):
+        writer = state.get("send_log")
+        if not callable(writer):
+            return
+        try:
+            fields = [("Guild", str(guild_id)), ("Actor", f"{actor} ({actor_id})"),
+                      ("Result", str(result)), ("Audit storage", str(storage_note))]
+            for field in ("old_price", "new_price", "last_known_price"):
+                if metadata.get(field) is not None:
+                    fields.append((field.replace("_", " ").title(), f"{int(metadata[field])} Catnip"))
+            _run_bot(writer(guild_id, title="🧰 Shop & Items • " + str(action)[:180],
+                            description=str(details)[:900], fields=fields, category="shop_items"))
+        except Exception:
+            log.exception("Shop & Items Discord audit failed for guild %s", guild_id)
+
     advanced = state.get("advanced_features_data")
     if not isinstance(advanced, dict):
         rollback()
+        emit("failure", "Advanced economy storage unavailable")
         raise RuntimeError("Advanced economy storage is unavailable.")
-    root = advanced.setdefault("shop_item_audit_v1", {})
+    if not (state.get("BD_UPSTASH_URL") and state.get("BD_UPSTASH_TOKEN")):
+        rollback()
+        emit("failure", "Upstash credentials unavailable")
+        raise ValueError("Shop & Items changes require UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.")
+
+    root_had = "shop_item_audit_v1" in advanced
+    root_before = copy.deepcopy(advanced.get("shop_item_audit_v1"))
+    root = advanced.get("shop_item_audit_v1")
+    if not isinstance(root, dict):
+        root = {}
+        advanced["shop_item_audit_v1"] = root
     key = str(int(guild_id))
-    previous = copy.deepcopy(root.get(key, []))
-    rows = root.setdefault(key, [])
-    event = {
-        "at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "actor": str(actor)[:100],
-        "actor_id": int(actor_id),
-        "action": str(action)[:80],
-        "details": str(details)[:1200],
-    }
+    previous = copy.deepcopy(root.get(key))
+    rows = root.get(key)
+    if not isinstance(rows, list):
+        rows = []
+        root[key] = rows
+    timestamp = dt.datetime.now(dt.timezone.utc).isoformat()
+    event = {"guild_id": int(guild_id), "timestamp": timestamp, "at": timestamp,
+             "actor": str(actor)[:100], "actor_id": int(actor_id),
+             "action": str(action)[:80], "result": "success",
+             "details": str(details)[:1200],
+             **{field: metadata.get(field) for field in ("old_price", "new_price", "last_known_price")
+                if metadata.get(field) is not None}}
     rows.append(event)
     del rows[:-500]
     try:
-        _save()
+        saved = _save()
+        if saved is False:
+            raise RuntimeError("The durable catalogue snapshot was not confirmed.")
     except Exception:
         rollback()
-        if previous:
-            root[key] = previous
+        if root_had:
+            advanced["shop_item_audit_v1"] = root_before
         else:
-            root.pop(key, None)
+            advanced.pop("shop_item_audit_v1", None)
+        emit("failure", "Upstash snapshot save failed")
         raise
-    send_log = state.get("send_log")
-    if callable(send_log):
-        try:
-            _run_bot(send_log(
-                guild_id, title="🧰 Shop & Items • " + str(action)[:180],
-                description=str(details)[:900],
-                fields=[("Admin", f"{actor} ({actor_id})"), ("Audit storage", "Upstash snapshot committed")],
-                category="shop_items",
-            ))
-        except Exception:
-            log.exception("Shop & Items Discord log failed for guild %s", guild_id)
-
+    emit("success", "Upstash snapshot committed")
 
 def _shop_items(guild, state):
     """No-code catalogue, crafting and mystery-box reward workshop."""
@@ -283,6 +303,8 @@ def _shop_items(guild, state):
             f"<div class='field'><label>Sell-back price (Catnip)</label><input name='sell_price' type='number' min='0' max='10000000' value='{'' if sell_value is None else max(0,int(sell_value))}' placeholder='Default: 50% of buy price'></div>"
             f"<div class='field'><label>Category</label><input name='category' maxlength='40' value='{_esc('General' if item.get('category') == 'grow_a_garden' else item.get('category','General'))}' placeholder='General, Materials…'></div>"
             f"<label class='toggle'><input type='checkbox' name='grow_a_garden_service'{' checked' if item.get('category') == 'grow_a_garden' or item.get('service_type') == 'grow_a_garden' else ''}><span><b>Grow a Garden service</b><small>Show this item in the Grow a Garden Services shop section and allow it to be linked to GAG service tickets.</small></span></label>"
+            f"<label class='toggle'><input type='checkbox' name='black_market_enabled'{' checked' if item.get('black_market_enabled', item_id in state.get('BLACK_MARKET_POOL', [])) else ''}><span><b>Black Market eligible</b><small>Allow this item in public 20-minute drops.</small></span></label>"
+            f"<div class='field'><label>Black Market per-member limit per drop</label><input name='per_member_limit' type='number' min='0' max='999999' value='{max(0,int(item.get('per_member_limit',0) or 0))}'><small>0 means unlimited for that drop; counts reset on the next drop.</small></div>"
             f"<div class='field'><label>Description</label><textarea name='description' maxlength='300' rows='3'>{_esc(item.get('description',''))}</textarea></div>"
             f"<div class='field'><label>Icon / emoji</label><input name='emoji' maxlength='8' value='{_esc(item.get('emoji','🐾'))}'></div></div>"
             f"<div class='shop-editor-section'><h3>Availability & inventory</h3>"
@@ -331,6 +353,8 @@ def _shop_items(guild, state):
         "<div class='field'><label>Sell-back price (Catnip)</label><input name='sell_price' type='number' min='0' max='10000000' placeholder='Default: 50% of buy price'></div>"
         "<div class='field'><label>Category</label><input name='category' maxlength='40' value='General'></div>"
         "<label class='toggle'><input type='checkbox' name='grow_a_garden_service'><span><b>Grow a Garden service</b><small>Show this item in the Grow a Garden Services shop section and allow it to be linked to GAG service tickets.</small></span></label>"
+        "<label class='toggle'><input type='checkbox' name='black_market_enabled'><span><b>Black Market eligible</b><small>Allow this item in public 20-minute drops.</small></span></label>"
+        "<div class='field'><label>Black Market per-member limit per drop</label><input name='per_member_limit' type='number' min='0' max='999999' value='0'><small>0 means unlimited for that drop; counts reset on the next drop.</small></div>"
         "<div class='field'><label>Description</label><textarea name='description' maxlength='300' rows='3'></textarea></div>"
         "<div class='field'><label>Icon / emoji</label><input name='emoji' maxlength='8' value='🐾'></div></div>"
         "<div class='shop-editor-section'><h3>Availability & inventory</h3>"
@@ -518,13 +542,49 @@ def _shop_items(guild, state):
         "<p class='muted'>Restore missing built-in items from Cinnamon's bundled catalogue. Existing custom items and edited settings are preserved.</p>"
         + restore_form + "</article>"
     )
+    bm_cfg_root = advanced.get("black_market_drop_config_v1", {}) if isinstance(advanced, dict) else {}
+    if not isinstance(bm_cfg_root, dict):
+        bm_cfg_root = {}
+    bm_cfg = bm_cfg_root.get(str(gid), {})
+    if not isinstance(bm_cfg, dict):
+        bm_cfg = {}
+    try:
+        bm_channel_id = int(bm_cfg.get("channel_id", 0) or 0)
+    except (TypeError, ValueError):
+        bm_channel_id = 0
+    bm_channel = guild.get_channel(bm_channel_id) if bm_channel_id else None
+    bm_channel_form = _form(
+        gid, "black_market_drop_config",
+        "<div class='field'><label>Public Black Market drop channel</label>" +
+        _channel_select(guild, "channel_id", bm_channel_id) +
+        "<small>Drop messages stay available for 20 minutes. Deleted channels fall back to a public general chat when one is available.</small></div>",
+        "Save Black Market channel",
+    )
+    bm_spawn_form = _form(gid, "black_market_drop_spawn", "", "Spawn 20-minute drop")
+    bm_drop_root = advanced.get("black_market_drops_v1", {}) if isinstance(advanced, dict) else {}
+    bm_record = bm_drop_root.get(str(gid), {}) if isinstance(bm_drop_root, dict) else {}
+    try:
+        bm_expiry = float(bm_record.get("expires_at", 0) or 0) if isinstance(bm_record, dict) else 0
+    except (TypeError, ValueError):
+        bm_expiry = 0
+    bm_status = ("Active until " + dt.datetime.fromtimestamp(bm_expiry, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                 if isinstance(bm_record, dict) and bm_record.get("status") == "active" and bm_expiry > time.time()
+                 else "No active drop")
+    black_market_drop_card = (
+        "<article class='card full'><h2>Black Market drop lifecycle</h2><p class='muted'>Channel: " +
+        _esc(bm_channel.mention if bm_channel else "Not configured") + " · " + _esc(bm_status) +
+        "</p><p class='muted'>The daily drop is scheduled once per day. Staff can also spawn a fresh drop manually; each drop has independent per-member purchase caps.</p>" +
+        bm_channel_form + bm_spawn_form + "</article>"
+    )
     return (
         "<h1>Shop & Items Workshop</h1><p class='muted'>Create and manage shop items, crafting recipes, Mystery Box reward pools and their relative weights without editing code.</p>"
         f"<div class='statusline' style='margin-bottom:16px'>{storage}<span class='pill'>{len(shop)} catalogue items</span><span class='pill'>{len(recipes)} active recipes</span></div>"
         "<div class='grid'><article class='card full'><h2>Dedicated change log</h2><p class='muted'>Current destination: " +
         _esc(channel.mention if channel else "Not configured") + "</p>" + channel_form + "</article>"
-        + restore_card + shop_editor_ui + "<article class='card full'><h2>Active crafting recipes</h2></article>" + recipe_grid + recipe_create_dialog + "".join(recipe_dialogs)
-        + "<div class='shop-box-grid'>" + "".join(box_cards) + "</div>" + "".join(box_dialogs) + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
+        + black_market_drop_card + restore_card + shop_editor_ui
+        + "<article class='card full'><h2>Active crafting recipes</h2></article>" + recipe_grid + recipe_create_dialog + "".join(recipe_dialogs)
+        + "<div class='shop-box-grid'>" + "".join(box_cards) + "</div>" + "".join(box_dialogs)
+        + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
     )
 
 
@@ -1100,18 +1160,27 @@ async def _dashboard_is_admin(guild, uid):
         return False
 
 
-def _get_access(sid, guilds, guild_id):
+async def _dashboard_can_use_slot(guild, uid, slot):
+    try:
+        member = await guild.fetch_member(int(uid))
+        checker = _state().get("cinnamon_command_access_decision")
+        return bool(callable(checker) and checker(member, slot) is True)
+    except Exception:
+        return False
+
+
+def _get_access(sid, guilds, guild_id, required_slot=None):
     guild_item = next((g for g in guilds if str(g.get("id")) == str(guild_id)), None)
     guild = _bot.get_guild(int(guild_id)) if _bot and str(guild_id).isdigit() else None
     if not guild_item or not guild or str(guild.id) not in {str(g.get("id")) for g in guilds}:
         abort(404)
     perms = int(guild_item.get("permissions", "0"))
     oauth_allowed = bool(guild_item.get("owner") or (perms & 0x8))
-    if not oauth_allowed:
-        abort(403)
     uid = int(_tokens[sid]["user"]["id"])
-    if not _run_bot(_dashboard_is_admin(guild, uid)):
-        abort(403)
+    is_admin = oauth_allowed and _run_bot(_dashboard_is_admin(guild, uid))
+    if not is_admin:
+        if not required_slot or not _run_bot(_dashboard_can_use_slot(guild, uid, required_slot)):
+            abort(403)
     return guild, guild_item
 
 
@@ -1121,7 +1190,19 @@ def _dashboard_context():
         return None
     guilds = _discord_get(sid, "/users/@me/guilds")
     bot_ids = {str(g.id) for g in (_bot.guilds if _bot else [])}
-    eligible = [g for g in guilds if str(g.get("id")) in bot_ids and (g.get("owner") or (int(g.get("permissions", "0")) & 0x8))]
+    uid = int(_tokens[sid]["user"]["id"])
+    eligible = []
+    for item in guilds:
+        gid = str(item.get("id"))
+        if gid not in bot_ids:
+            continue
+        oauth_admin = bool(item.get("owner") or (int(item.get("permissions", "0")) & 0x8))
+        if oauth_admin:
+            eligible.append(item)
+            continue
+        guild = _bot.get_guild(int(gid))
+        if guild and _run_bot(_dashboard_can_use_slot(guild, uid, "black_market_spawn")):
+            eligible.append(item)
     return sid, guilds, eligible
 
 
@@ -1861,6 +1942,7 @@ def _roles_setup(guild,state):
         cards.append("<article class='card half'><h3>"+_esc(label)+"</h3><p class='muted'>"+_esc(desc)+"</p>"+_role_multi_select(guild,"role_"+key,config.get(key,[]))+"</article>")
     access_slots=[
         ("catnip_adjust","Catnip Add / Remove","High-impact Catnip balance changes. This is deliberately separate from ordinary economy changes."),
+        ("black_market_spawn","Black Market Spawn","Spawn a public 20-minute Black Market drop from the dashboard or Discord."),
         ("economy_changes","Economy Changes","Shop, trading, marketplace and economy configuration. Does not include Catnip Add / Remove."),
         ("role_changes","Role Changes","Role assignment and role-management commands."),
         ("moderation","Moderation","Warnings, timeouts, kicks, bans and moderation settings."),
@@ -2821,12 +2903,16 @@ def dashboard_home():
     if not context: return redirect(url_for("cinnamon_dashboard.login"))
     sid,guilds,eligible=context
     if not eligible:
-        body="<section class='hero'><div><h1>No manageable server found</h1><p>Add Cinnamon to a server where you are the owner or have Administrator permission, then reload.</p></div><img class='heroimg' src='/assets/cinnamon_mascot.svg' alt='Cinnamon'></section>"
+        body="<section class='hero'><div><h1>No eligible server found</h1><p>Ask a server Administrator to grant you the Cinnamon Black Market Spawn role, or use a server where you are the owner or have Administrator permission.</p></div><img class='heroimg' src='/assets/cinnamon_mascot.svg' alt='Cinnamon'></section>"
         return _page("<main class='main'>"+_header()+body+"</main>")
     guild_id=request.args.get("guild_id") or eligible[0]["id"]
-    guild,guild_item=_get_access(sid,guilds,guild_id)
-    tab=request.args.get("tab","overview"); allowed={"overview","mind","adventure","automation","moderation","engagement","achievements","quests","friendship","companions","economy","shop_items","giveaways","tickets","roles_setup","hangry","community","message_studio","analytics","activity_logs","system"}
+    guild_choice=next((g for g in eligible if str(g.get("id"))==str(guild_id)), eligible[0])
+    choice_permissions=int(guild_choice.get("permissions","0"))
+    choice_admin=bool(guild_choice.get("owner") or (choice_permissions & 0x8))
+    tab=request.args.get("tab") or ("overview" if choice_admin else "shop_items")
+    allowed={"overview","mind","adventure","automation","moderation","engagement","achievements","quests","friendship","companions","economy","shop_items","giveaways","tickets","roles_setup","hangry","community","message_studio","analytics","activity_logs","system"}
     if tab not in allowed: tab="overview"
+    guild,guild_item=_get_access(sid,guilds,guild_id,required_slot="black_market_spawn" if tab=="shop_items" else None)
     state=_state(); notice=session.pop("dashboard_notice",None)
     notice_level=session.pop("dashboard_notice_level","success")
     pages={"overview":_overview,"mind":_mind,"adventure":_adventure,"automation":_automation,"moderation":_moderation,"engagement":_engagement,"achievements":_achievements,"quests":_quests,"friendship":_friendship,"companions":_companions,"economy":_economy,"shop_items":_shop_items,"giveaways":_giveaways,"tickets":_tickets,"roles_setup":_roles_setup,"hangry":_hangry,"community":_community,"message_studio":_message_studio,"analytics":_analytics,"activity_logs":_activity_logs,"system":_system}
@@ -2844,15 +2930,23 @@ def dashboard_action():
         if not context: abort(401)
         sid,guilds,eligible=context
         guild_id=request.form.get("guild_id","")
-        guild,_=_get_access(sid,guilds,guild_id)
-        gid=guild.id; state=_state(); action=request.form.get("action","")
+        action=request.form.get("action","")
+        required_slot="black_market_spawn" if action=="black_market_drop_spawn" else None
+        guild,_=_get_access(sid,guilds,guild_id,required_slot=required_slot)
+        gid=guild.id; state=_state()
         actor=_tokens[sid]["user"].get("username","dashboard user")
-        async def authorize_dashboard_edit():
-            uid=int(_tokens[sid]["user"]["id"])
-            return await _dashboard_is_admin(guild, uid)
-        if not _run_bot(authorize_dashboard_edit()):
-            raise PermissionError("Dashboard changes require Administrator permission.")
-        if action in {"welcome","goodbye","ai_channel","log_channel","special_logs","automod","antiraid","levelrole_add","levelrole_remove","economy_item_add","economy_item_save","economy_item_remove","shop_items_log_channel","shop_catalog_restore","shop_item_add","shop_item_save","shop_item_disable","shop_recipe_save","shop_recipe_remove","shop_box_reward_add","shop_box_reward_remove","shop_box_weight","shop_box_distribution","economy_income_add","economy_income_remove","giveaway_create","giveaway_edit","giveaway_draft_save","giveaway_draft_update","giveaway_draft_publish","giveaway_draft_delete","giveaway_end","giveaway_cancel","giveaway_template_save","giveaway_template_delete","giveaway_repeat_create","giveaway_repeat_stop","giveaway_reroll","config_backup_restore","hangry_logs","recall","message_send","community_features_settings","community_event_create","community_event_cancel","community_poll_create","community_poll_close","security_settings","moderation_controls_settings","verification_publish","appeal_settings","appeal_portal_publish","appeal_portal_rotate","dashboard_appeal_review","ticket_dashboard_claim","ticket_dashboard_unclaim","role_bonus_save","role_bonus_remove","pet_member_slots_save","pet_member_slots_remove","achievement_pet_slots_save","story_pet_slots_save"}:
+        uid=int(_tokens[sid]["user"]["id"])
+        if action=="black_market_drop_spawn":
+            member=_run_bot(guild.fetch_member(uid))
+            checker=state.get("cinnamon_command_access_decision")
+            if not callable(checker) or checker(member,"black_market_spawn") is not True:
+                raise PermissionError("You need the configured Black Market Spawn role.")
+        else:
+            async def authorize_dashboard_edit():
+                return await _dashboard_is_admin(guild, uid)
+            if not _run_bot(authorize_dashboard_edit()):
+                raise PermissionError("Dashboard changes require Administrator permission.")
+        if action in {"welcome","goodbye","ai_channel","log_channel","special_logs","automod","antiraid","levelrole_add","levelrole_remove","economy_item_add","economy_item_save","economy_item_remove","shop_items_log_channel","shop_catalog_restore","black_market_drop_config","black_market_drop_spawn","shop_item_add","shop_item_save","shop_item_disable","shop_recipe_save","shop_recipe_remove","shop_box_reward_add","shop_box_reward_remove","shop_box_weight","shop_box_distribution","economy_income_add","economy_income_remove","giveaway_create","giveaway_edit","giveaway_draft_save","giveaway_draft_update","giveaway_draft_publish","giveaway_draft_delete","giveaway_end","giveaway_cancel","giveaway_template_save","giveaway_template_delete","giveaway_repeat_create","giveaway_repeat_stop","giveaway_reroll","config_backup_restore","hangry_logs","recall","message_send","community_features_settings","community_event_create","community_event_cancel","community_poll_create","community_poll_close","security_settings","moderation_controls_settings","verification_publish","appeal_settings","appeal_portal_publish","appeal_portal_rotate","dashboard_appeal_review","ticket_dashboard_claim","ticket_dashboard_unclaim","role_bonus_save","role_bonus_remove","pet_member_slots_save","pet_member_slots_remove","achievement_pet_slots_save","story_pet_slots_save"}:
             if not _tokens[sid]["user"].get("id"): abort(401)
         if action=="brain_settings":
             _run_bot(_apply_brain_settings(
@@ -3533,6 +3627,7 @@ def dashboard_action():
             try:
                 price = int(request.form.get("price", "0"))
                 limit = int(request.form.get("max_per_person", "0"))
+                per_member_limit = int(request.form.get("per_member_limit", "0"))
                 sell_raw = request.form.get("sell_price", "").strip()
                 sell_price = int(sell_raw) if sell_raw else None
                 stock_quantity = int(request.form.get("stock_quantity", "0"))
@@ -3546,6 +3641,7 @@ def dashboard_action():
                 raise ValueError("Check numeric values and make sure the requirements/actions/outcomes fields contain valid JSON.")
             if (not name or len(name) > 80 or not 1 <= price <= 10000000
                     or not 0 <= limit <= 999999
+                    or not 0 <= per_member_limit <= 999999
                     or (sell_price is not None and not 0 <= sell_price <= 10000000)
                     or not 0 <= stock_quantity <= 100000000
                     or not 0 <= pet_slots_reward <= 100
@@ -3653,6 +3749,8 @@ def dashboard_action():
                 "emoji": request.form.get("emoji", "🐾")[:8] or "🐾",
                 "description": request.form.get("description", "")[:300],
                 "max_per_person": limit,
+                "black_market_enabled": "black_market_enabled" in request.form,
+                "per_member_limit": per_member_limit,
                 "shop_enabled": "shop_enabled" in request.form,
                 "pet_abilities_enabled": "pet_abilities_enabled" in request.form,
                 "pet_slots_reward": pet_slots_reward,
@@ -3678,12 +3776,14 @@ def dashboard_action():
                 items.clear(); items.update(before)
             _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
                 "Item created" if action == "shop_item_add" else "Item edited",
-                f"{item_id}: {name}; " + (f"initial price={price} Catnip; " if action == "shop_item_add" else f"price {previous_price} -> {price} Catnip; ") + f"shop_enabled={updated['shop_enabled']}; craftable={updated['craftable']}; "
+                f"{item_id}: {name}; " + (f"initial price={price} Catnip; " if action == "shop_item_add" else f"price {previous_price} -> {price} Catnip; ") + f"shop_enabled={updated['shop_enabled']}; black_market_enabled={updated['black_market_enabled']}; per_member_limit={updated['per_member_limit']}; craftable={updated['craftable']}; "
                 f"stock={'unlimited' if updated['stock_unlimited'] else updated['stock_quantity']}; expires_at={updated['expires_at'] or 'never'}; "
                 f"usable={updated['usable']}; reusable={updated['reusable']}; use_cooldown_seconds={updated['use_cooldown_seconds']}; "
                 f"purchase_requirements={len(updated['purchase_requirements'])} sections; use_requirements={len(updated['use_requirements'])} sections; "
                 f"actions={len(updated['actions'])}; random_outcomes={len(updated['random_outcomes'])}.",
-                rollback_shop_item)
+                rollback_shop_item,
+                metadata={"old_price": previous_price if action == "shop_item_save" else None,
+                          "new_price": price})
             session["dashboard_notice"] = "Shop item saved."
         elif action == "shop_item_disable":
             item_id = request.form.get("item_id", "").strip()
@@ -3696,8 +3796,43 @@ def dashboard_action():
                 items[item_id] = before
             _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
                 "Item removed from shop", f"{item_id} is hidden from purchases; inventory, recipe and Mystery Box references remain intact.",
-                rollback_shop_item_disable)
+                rollback_shop_item_disable,
+                metadata={"last_known_price": int(before.get("price", 0) or 0)})
             session["dashboard_notice"] = "Item hidden from the shop. Existing inventory and recipes were preserved."
+        elif action == "black_market_drop_config":
+            channel_id=request.form.get("channel_id","").strip()
+            channel=guild.get_channel(int(channel_id)) if channel_id.isdigit() else None
+            if not channel or getattr(channel,"guild",None).id != gid:
+                raise ValueError("Choose a text channel in this server.")
+            perms=channel.permissions_for(guild.me)
+            public_perms=channel.permissions_for(guild.default_role)
+            if not perms.send_messages or not perms.embed_links or not public_perms.view_channel:
+                raise ValueError("Choose a public channel where Cinnamon can send messages and embeds.")
+            advanced=state.setdefault("advanced_features_data",{})
+            root_before=copy.deepcopy(advanced.get("black_market_drop_config_v1"))
+            root_had="black_market_drop_config_v1" in advanced
+            root=advanced.get("black_market_drop_config_v1")
+            if not isinstance(root,dict):
+                root={}
+                advanced["black_market_drop_config_v1"]=root
+            key=str(gid); previous=copy.deepcopy(root.get(key))
+            root[key]={"channel_id":int(channel.id)}
+            try:
+                _save()
+            except Exception:
+                if root_had: advanced["black_market_drop_config_v1"]=root_before
+                else: advanced.pop("black_market_drop_config_v1",None)
+                raise
+            _audit(gid,actor,"Black Market drop channel updated",f"Channel {channel.mention} ({channel.id}).")
+            session["dashboard_notice"]="Black Market drop channel saved to durable storage."
+        elif action == "black_market_drop_spawn":
+            spawn=state.get("_bm_spawn_drop")
+            if not callable(spawn):
+                raise RuntimeError("Black Market drop service is unavailable.")
+            ok,message=_run_bot(spawn(guild,actor_id=uid,source="dashboard"),timeout=45)
+            if not ok:
+                raise ValueError(message)
+            session["dashboard_notice"]=message
         elif action == "shop_recipe_save":
             recipe_id = request.form.get("recipe_id", "").strip().lower()
             name = request.form.get("name", "").strip()
@@ -4526,7 +4661,7 @@ def dashboard_action():
                     if not role or role.is_default() or role.managed: raise ValueError("A selected permission role is unavailable or managed.")
                     ids.append(role.id)
                 cfg[key]=sorted(set(ids))
-            access_keys=("catnip_adjust","economy_changes","role_changes","moderation","giveaways","hangry_games","ticket_management","quest_management","event_management","general_commands")
+            access_keys=("catnip_adjust","economy_changes","black_market_spawn","role_changes","moderation","giveaways","hangry_games","ticket_management","quest_management","event_management","general_commands")
             access_cfg={}
             for key in access_keys:
                 ids=[]
@@ -4546,12 +4681,12 @@ def dashboard_action():
             session["dashboard_notice"]=f"{mod_action.title()} action completed for {target}."
         else:
             raise ValueError("Unknown dashboard action.")
-        tab={"brain_settings":"mind","mind_settings":"mind","economy_item_add":"economy","economy_item_save":"economy","economy_item_remove":"economy","economy_income_add":"economy","economy_income_remove":"economy","giveaway_create":"giveaways","giveaway_edit":"giveaways","giveaway_draft_save":"giveaways","giveaway_draft_update":"giveaways","giveaway_draft_publish":"giveaways","giveaway_draft_delete":"giveaways","giveaway_end":"giveaways","giveaway_cancel":"giveaways","giveaway_template_save":"giveaways","giveaway_template_delete":"giveaways","giveaway_repeat_create":"giveaways","giveaway_repeat_stop":"giveaways","giveaway_reroll":"giveaways","config_backup_restore":"system","hangry_logs":"hangry","welcome":"community","goodbye":"community","community_features_settings":"community","community_event_create":"community","community_event_cancel":"community","security_settings":"moderation","moderation_controls_settings":"moderation","verification_publish":"moderation","appeal_settings":"moderation","appeal_portal_publish":"moderation","appeal_portal_rotate":"moderation","dashboard_appeal_review":"moderation","ticket_dashboard_claim":"tickets","ticket_dashboard_unclaim":"tickets","welcome_disable":"community","goodbye_disable":"community","ai_channel":"community","log_channel":"community","special_logs":"system","automod":"moderation","antiraid":"moderation","moderate":"moderation","levelrole_add":"engagement","levelrole_remove":"engagement","achievement_settings":"achievements","achievement_pet_slots_save":"achievements","story_pet_slots_save":"adventure","quest_settings":"quests","xp_settings":"engagement","xp_channel_remove":"engagement","category_log_set":"system","category_log_disable":"system","run_setup":"system","recall":"system","message_send":"message_studio"}.get(action,"overview")
+        tab={"brain_settings":"mind","mind_settings":"mind","economy_item_add":"economy","economy_item_save":"economy","economy_item_remove":"economy","black_market_drop_config":"shop_items","black_market_drop_spawn":"shop_items","shop_item_add":"shop_items","shop_item_save":"shop_items","shop_item_disable":"shop_items","economy_income_add":"economy","economy_income_remove":"economy","giveaway_create":"giveaways","giveaway_edit":"giveaways","giveaway_draft_save":"giveaways","giveaway_draft_update":"giveaways","giveaway_draft_publish":"giveaways","giveaway_draft_delete":"giveaways","giveaway_end":"giveaways","giveaway_cancel":"giveaways","giveaway_template_save":"giveaways","giveaway_template_delete":"giveaways","giveaway_repeat_create":"giveaways","giveaway_repeat_stop":"giveaways","giveaway_reroll":"giveaways","config_backup_restore":"system","hangry_logs":"hangry","welcome":"community","goodbye":"community","community_features_settings":"community","community_event_create":"community","community_event_cancel":"community","security_settings":"moderation","moderation_controls_settings":"moderation","verification_publish":"moderation","appeal_settings":"moderation","appeal_portal_publish":"moderation","appeal_portal_rotate":"moderation","dashboard_appeal_review":"moderation","ticket_dashboard_claim":"tickets","ticket_dashboard_unclaim":"tickets","welcome_disable":"community","goodbye_disable":"community","ai_channel":"community","log_channel":"community","special_logs":"system","automod":"moderation","antiraid":"moderation","moderate":"moderation","levelrole_add":"engagement","levelrole_remove":"engagement","achievement_settings":"achievements","achievement_pet_slots_save":"achievements","story_pet_slots_save":"adventure","quest_settings":"quests","xp_settings":"engagement","xp_channel_remove":"engagement","category_log_set":"system","category_log_disable":"system","run_setup":"system","recall":"system","message_send":"message_studio"}.get(action,"overview")
         return redirect(url_for("cinnamon_dashboard.dashboard_home",guild_id=gid,tab=tab))
     except (ValueError,PermissionError) as exc:
         session["dashboard_notice_level"]="error"
         session["dashboard_notice"]=str(exc)[:300]
-        return redirect(url_for("cinnamon_dashboard.dashboard_home",guild_id=request.form.get("guild_id",""),tab={"brain_settings":"mind","mind_settings":"mind","economy_item_add":"economy","economy_item_save":"economy","economy_item_remove":"economy","economy_income_add":"economy","economy_income_remove":"economy","giveaway_create":"giveaways","giveaway_edit":"giveaways","giveaway_end":"giveaways","giveaway_cancel":"giveaways","giveaway_template_save":"giveaways","giveaway_template_delete":"giveaways","giveaway_repeat_create":"giveaways","giveaway_repeat_stop":"giveaways","giveaway_reroll":"giveaways","ticket_settings_save":"tickets","ticket_panel_save":"tickets","ticket_panel_update":"tickets","ticket_panel_publish":"tickets","ticket_panel_delete":"tickets","ticket_dashboard_claim":"tickets","ticket_dashboard_unclaim":"tickets","roles_setup_save":"roles_setup","config_backup_restore":"system","hangry_logs":"hangry","moderate":"moderation","automod":"moderation","antiraid":"moderation","achievement_settings":"achievements","quest_settings":"quests","xp_settings":"engagement","xp_channel_remove":"engagement","category_log_set":"system","category_log_disable":"system","run_setup":"system","message_send":"message_studio"}.get(request.form.get("action"),"community")))
+        return redirect(url_for("cinnamon_dashboard.dashboard_home",guild_id=request.form.get("guild_id",""),tab={"brain_settings":"mind","mind_settings":"mind","economy_item_add":"economy","economy_item_save":"economy","economy_item_remove":"economy","economy_income_add":"economy","economy_income_remove":"economy","giveaway_create":"giveaways","giveaway_edit":"giveaways","giveaway_end":"giveaways","giveaway_cancel":"giveaways","giveaway_template_save":"giveaways","giveaway_template_delete":"giveaways","giveaway_repeat_create":"giveaways","giveaway_repeat_stop":"giveaways","giveaway_reroll":"giveaways","ticket_settings_save":"tickets","ticket_panel_save":"tickets","ticket_panel_update":"tickets","ticket_panel_publish":"tickets","ticket_panel_delete":"tickets","ticket_dashboard_claim":"tickets","ticket_dashboard_unclaim":"tickets","roles_setup_save":"roles_setup","black_market_drop_config":"shop_items","black_market_drop_spawn":"shop_items","config_backup_restore":"system","hangry_logs":"hangry","moderate":"moderation","automod":"moderation","antiraid":"moderation","achievement_settings":"achievements","quest_settings":"quests","xp_settings":"engagement","xp_channel_remove":"engagement","category_log_set":"system","category_log_disable":"system","run_setup":"system","message_send":"message_studio"}.get(request.form.get("action"),"community")))
     except Exception as exc:
         log.exception("Dashboard action failed (%s)",type(exc).__name__)
         session["dashboard_notice_level"]="error"

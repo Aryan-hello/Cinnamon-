@@ -167,9 +167,17 @@ def _bd_decode(raw: dict):
                     ECONOMY_ITEMS[gag_id] = dict(gag_item)
                 elif isinstance(current, dict):
                     for field, value in gag_item.items():
-                        current.setdefault(field, value)
-                    current["category"] = "grow_a_garden"
-                    current.setdefault("service_type", "grow_a_garden")
+                        if field not in {"category", "service_type"}:
+                            current.setdefault(field, value)
+                    # Only migrate snapshots that never stored a category.
+                    # An explicit General/custom category means an admin turned
+                    # off Grow a Garden eligibility and must survive restart.
+                    if "category" not in current:
+                        current["category"] = "grow_a_garden"
+                    if current.get("category") == "grow_a_garden":
+                        current.setdefault("service_type", "grow_a_garden")
+                    elif current.get("service_type") == "grow_a_garden":
+                        current.pop("service_type", None)
     else:
         # Migrate only legacy/default catalogs. Explicitly saved prices are
         # administrator choices and may validly be below these default floors.
