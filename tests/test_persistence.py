@@ -58,6 +58,8 @@ def persistence_runtime():
 def restart(source):
     snapshot = json.loads(json.dumps(source["_bd_encode"]()))
     restored = persistence_runtime()
+    if "GAG_SERVICE_ITEMS" in source:
+        restored["GAG_SERVICE_ITEMS"] = copy.deepcopy(source["GAG_SERVICE_ITEMS"])
     restored["_bd_decode"](snapshot)
     return restored
 
