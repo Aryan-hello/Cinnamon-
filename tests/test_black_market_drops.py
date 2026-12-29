@@ -88,6 +88,15 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cap(next_drop, 9, "rare", 1))
         self.assertFalse(cap(next_drop, 9, "common", 10))
 
+    def test_discord_command_maps_to_dedicated_spawn_permission_slot(self):
+        path = ROOT / "cinnamon_modules" / "command_access.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        node = next(item for item in tree.body if isinstance(item, ast.FunctionDef)
+                    and item.name == "cinnamon_command_access_slot")
+        namespace = {"_cca_re": __import__("re")}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+        self.assertEqual(namespace["cinnamon_command_access_slot"]("black-market-spawn"), "black_market_spawn")
+
     def test_manual_spawn_permission_denies_unconfigured_and_unauthorized_members(self):
         ns = load_functions(
             ["_bm_manual_spawn_allowed"],
