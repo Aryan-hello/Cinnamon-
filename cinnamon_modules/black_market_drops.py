@@ -39,6 +39,38 @@ def _bm_audit_root():
     return _bm_state_root("black_market_drop_audit_v1")
 
 
+def _bm_cleanup_root():
+    return _bm_state_root("black_market_drop_cleanup_v1")
+
+
+def _bm_queue_cleanup(guild_id, drop):
+    rows = _bm_cleanup_root().setdefault(str(int(guild_id)), [])
+    if not isinstance(rows, list):
+        rows = []
+        _bm_cleanup_root()[str(int(guild_id))] = rows
+    drop_id = str(drop.get("drop_id", ""))
+    for index, row in enumerate(rows):
+        if isinstance(row, dict) and str(row.get("drop_id", "")) == drop_id:
+            rows[index] = _bm_copy.deepcopy(drop)
+            return
+    rows.append(_bm_copy.deepcopy(drop))
+    del rows[:-100]
+
+
+def _bm_remove_cleanup(guild_id, drop_id):
+    root = _bm_cleanup_root()
+    key = str(int(guild_id))
+    rows = root.get(key, [])
+    if not isinstance(rows, list):
+        root.pop(key, None)
+        return
+    rows = [row for row in rows if not isinstance(row, dict) or str(row.get("drop_id", "")) != str(drop_id)]
+    if rows:
+        root[key] = rows
+    else:
+        root.pop(key, None)
+
+
 def _bm_date():
     return cinnamon_now().date().isoformat()
 
@@ -246,6 +278,10 @@ async def _bm_expire_drop(guild, drop, *, now=None, reason="expired"):
     drop["expired_at"] = current
     drop["expiry_reason"] = str(reason)[:80]
     drop["message_deleted"] = bool(deleted)
+    if deleted:
+        _bm_remove_cleanup(guild.id, drop.get("drop_id", ""))
+    else:
+        _bm_queue_cleanup(guild.id, drop)
     audit_root = _bm_audit_root()
     audit_key = str(int(guild.id))
     audit_before = _bm_copy.deepcopy(audit_root.get(audit_key))
@@ -288,51 +324,68 @@ async def _bm_expire_drop(guild, drop, *, now=None, reason="expired"):
     return bool(deleted and saved)
 
 
+async def _bm_retry_cleanup_queue(guild, *, exclude_drop_id=None, now=None):
+    rows = _bm_cleanup_root().get(str(guild.id), [])
+    if not isinstance(rows, list):
+        _bm_cleanup_root().pop(str(guild.id), None)
+        return False
+    for pending in list(rows):
+        if not isinstance(pending, dict):
+            continue
+        if exclude_drop_id and str(pending.get("drop_id")) == str(exclude_drop_id):
+            continue
+        await _bm_expire_drop(guild, pending, now=now, reason="retry_cleanup_queue")
+        return True
+    return False
+
+
 async def _bm_cleanup_guild_drop(guild, *, now=None):
     lock = _BM_DROP_LOCKS.setdefault(int(guild.id), _bm_asyncio.Lock())
     async with lock:
         record = _bm_drop_root().get(str(guild.id))
-        if not isinstance(record, dict):
-            return False
-        if record.get("status") == "active" and (
-                not record.get("drop_id") or not record.get("message_id")
-                or _bm_drop_is_expired(record, now)):
-            await _bm_expire_drop(guild, record, now=now, reason="invalid_or_elapsed_drop")
-            return True
-        if record.get("status") == "active":
-            try:
-                channel_id = int(record.get("channel_id", 0) or 0)
-            except (TypeError, ValueError):
-                channel_id = 0
-            if not channel_id:
-                await _bm_expire_drop(guild, record, now=now, reason="invalid_channel_id")
+        if isinstance(record, dict):
+            if record.get("status") == "active" and (
+                    not record.get("drop_id") or not record.get("message_id")
+                    or _bm_drop_is_expired(record, now)):
+                await _bm_expire_drop(guild, record, now=now, reason="invalid_or_elapsed_drop")
                 return True
-            if guild.get_channel(channel_id) is None:
+            if record.get("status") == "active":
                 try:
-                    await guild.fetch_channel(channel_id)
-                except discord.NotFound:
-                    await _bm_expire_drop(guild, record, now=now, reason="channel_deleted")
+                    channel_id = int(record.get("channel_id", 0) or 0)
+                except (TypeError, ValueError):
+                    channel_id = 0
+                if not channel_id:
+                    await _bm_expire_drop(guild, record, now=now, reason="invalid_channel_id")
                     return True
-                except (discord.Forbidden, discord.HTTPException):
-                    pass
-        if record.get("status") == "expired" and (
-                not record.get("message_deleted", False) or not record.get("expiry_saved", False)):
-            await _bm_expire_drop(guild, record, now=now, reason="retry_cleanup")
-            return True
-        if record.get("status") == "active" and record.get("message_id"):
-            try:
-                message_id = int(record["message_id"])
-            except (TypeError, ValueError):
-                await _bm_expire_drop(guild, record, now=now, reason="invalid_message_id")
+                if guild.get_channel(channel_id) is None:
+                    try:
+                        await guild.fetch_channel(channel_id)
+                    except discord.NotFound:
+                        await _bm_expire_drop(guild, record, now=now, reason="channel_deleted")
+                        return True
+                    except (discord.Forbidden, discord.HTTPException):
+                        pass
+            if record.get("status") == "expired" and (
+                    not record.get("message_deleted", False) or not record.get("expiry_saved", False)):
+                await _bm_expire_drop(guild, record, now=now, reason="retry_cleanup")
                 return True
-            if message_id not in _BM_REGISTERED_MESSAGES:
+            if record.get("status") == "active" and record.get("message_id"):
                 try:
-                    bot.add_view(BlackMarketDropView(guild.id, str(record["drop_id"])),
-                                 message_id=message_id)
-                    _BM_REGISTERED_MESSAGES.add(message_id)
-                except Exception:
-                    log.exception("Could not restore Black Market drop view for guild %s", guild.id)
-        return False
+                    message_id = int(record["message_id"])
+                except (TypeError, ValueError):
+                    await _bm_expire_drop(guild, record, now=now, reason="invalid_message_id")
+                    return True
+                if message_id not in _BM_REGISTERED_MESSAGES:
+                    try:
+                        bot.add_view(BlackMarketDropView(guild.id, str(record["drop_id"])),
+                                     message_id=message_id)
+                        _BM_REGISTERED_MESSAGES.add(message_id)
+                    except Exception:
+                        log.exception("Could not restore Black Market drop view for guild %s", guild.id)
+        return await _bm_retry_cleanup_queue(
+            guild, exclude_drop_id=record.get("drop_id") if isinstance(record, dict) else None,
+            now=now,
+        )
 
 
 async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id, interaction_id=None):
