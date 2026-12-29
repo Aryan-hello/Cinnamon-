@@ -260,7 +260,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertIn("restored", message)
         self.assertEqual(ns["economy_balances"][(1, 9)], before_balance)
-        self.assertEqual(ns["_test_inventories"], {})
+        self.assertEqual(ns["_test_inventories"][(1, 9)], {})
         self.assertEqual(root["1"]["items"]["rare"]["quantity"], 2)
         self.assertEqual(root["1"]["purchase_counts"], {})
         self.assertEqual(root["1"]["processed_interactions"], [])
