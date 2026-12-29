@@ -168,14 +168,17 @@ def _bm_append_audit(guild_id, action, actor_id, result, details, timestamp):
     if not isinstance(rows, list):
         rows = []
         _bm_audit_root()[str(int(guild_id))] = rows
-    rows.append({
+    event = {
         "guild_id": int(guild_id),
         "actor_id": int(actor_id) if actor_id else None,
         "action": str(action)[:80],
         "result": str(result)[:24],
         "details": str(details)[:1000],
         "timestamp": float(timestamp),
-    })
+    }
+    if not any(row.get("action") == event["action"] and row.get("details") == event["details"]
+               and row.get("result") == event["result"] for row in rows if isinstance(row, dict)):
+        rows.append(event)
     del rows[:-500]
 
 
@@ -394,6 +397,27 @@ class BlackMarketDropView(discord.ui.View):
             self.add_item(button)
 
 
+async def _bm_record_spawn_failure(guild_id, actor_id, details, *, drop_id=None, channel_id=None, message_id=None, source="manual"):
+    timestamp = time.time()
+    _bm_append_audit(
+        guild_id, "Black Market drop spawn", actor_id, "failure",
+        f"drop_id={drop_id or 'not-created'}; channel_id={channel_id or 0}; message_id={message_id or 0}; source={source}; {details}",
+        timestamp,
+    )
+    try:
+        saved = await bd_save_data()
+    except Exception:
+        saved = False
+    await _bm_emit_log(
+        guild_id, "🕶️ Black Market spawn failed",
+        f"drop_id={drop_id or 'not-created'}; source={source}; details={details}; audit_snapshot_saved={bool(saved)}",
+        actor_id, "failure",
+        fields=[("Drop ID", str(drop_id or "")), ("Channel ID", int(channel_id or 0)),
+                ("Message ID", int(message_id or 0)), ("Spawn source", str(source)),
+                ("Audit snapshot saved", bool(saved))],
+    )
+
+
 async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
     gid = int(guild.id)
     lock = _BM_DROP_LOCKS.setdefault(gid, _bm_asyncio.Lock())
@@ -402,13 +426,17 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
         channel_id = int(cfg.get("channel_id", 0) or 0) if isinstance(cfg, dict) else 0
         channel = _bm_resolve_channel(guild, channel_id)
         if channel is None:
-            await _bm_emit_log(gid, "🕶️ Black Market spawn failed",
-                               "No configured or fallback general chat channel is available.",
-                               actor_id, "failure")
+            await _bm_record_spawn_failure(
+                gid, actor_id, "No configured or fallback general chat channel is available.", source=source
+            )
             return False, "Configure a public general chat channel with Cinnamon's /setup or dashboard first."
         permissions = channel.permissions_for(guild.me)
         public_permissions = channel.permissions_for(guild.default_role)
         if not permissions.send_messages or not permissions.embed_links or not public_permissions.view_channel:
+            await _bm_record_spawn_failure(
+                gid, actor_id, "Cinnamon lacks Send Messages, Embed Links or public channel visibility.",
+                channel_id=channel.id, source=source,
+            )
             return False, "Cinnamon needs Send Messages and Embed Links in a public configured drop channel."
         existing = _bm_drop_root().get(str(gid))
         if isinstance(existing, dict) and existing.get("status") == "active":
@@ -420,9 +448,10 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
         now = time.time()
         items = _bm_make_drop_items(gid, drop_id)
         if not items:
-            await _bm_emit_log(gid, "🕶️ Black Market spawn failed",
-                               "No Black Market items are enabled in the shared catalogue.",
-                               actor_id, "failure")
+            await _bm_record_spawn_failure(
+                gid, actor_id, "No Black Market items are enabled in the shared catalogue.",
+                source=source,
+            )
             return False, "No Black Market items are enabled in the shared catalogue."
         record = {
             "drop_id": drop_id, "guild_id": gid, "channel_id": int(channel.id),
@@ -449,14 +478,18 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
         try:
             message = await channel.send(embed=embed, view=view)
         except Exception as exc:
-            await _bm_emit_log(gid, "🕶️ Black Market spawn failed",
-                               f"drop_id={drop_id}; channel_id={channel.id}; error={type(exc).__name__}",
-                               actor_id, "failure")
+            await _bm_record_spawn_failure(
+                gid, actor_id, f"Discord send failed: {type(exc).__name__}",
+                drop_id=drop_id, channel_id=channel.id, source=source,
+            )
             return False, "Cinnamon couldn't post the Black Market drop in that channel."
         record["message_id"] = int(message.id)
         _bm_drop_root()[str(gid)] = record
         if source == "daily":
             scheduler[str(gid)] = {"last_drop_date": _bm_date()}
+        audit_root = _bm_audit_root()
+        audit_key = str(gid)
+        audit_before = _bm_copy.deepcopy(audit_root.get(audit_key))
         _bm_append_audit(
             gid, "Black Market drop spawned", actor_id, "success",
             f"drop_id={drop_id}; channel_id={channel.id}; message_id={message.id}; source={source}; expires_at={record['expires_at']}",
@@ -475,13 +508,18 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
                 scheduler[str(gid)] = old_scheduler
             else:
                 scheduler.pop(str(gid), None)
+            if audit_before is None:
+                audit_root.pop(audit_key, None)
+            else:
+                audit_root[audit_key] = audit_before
             try:
                 await message.delete()
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 pass
-            await _bm_emit_log(gid, "🕶️ Black Market spawn failed",
-                               f"drop_id={drop_id}; durable snapshot save failed; message cleanup attempted.",
-                               actor_id, "failure")
+            await _bm_record_spawn_failure(
+                gid, actor_id, "Durable snapshot save failed; posted message cleanup was attempted.",
+                drop_id=drop_id, channel_id=channel.id, message_id=message.id, source=source,
+            )
             return False, "The drop was not published because its Upstash snapshot could not be confirmed."
         bot.add_view(view, message_id=message.id)
         _BM_REGISTERED_MESSAGES.add(int(message.id))
