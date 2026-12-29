@@ -1720,15 +1720,6 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
     import datetime as _shop_datetime
 
     metadata = dict(metadata or {})
-    advanced = globals().get("advanced_features_data")
-    if not isinstance(advanced, dict):
-        rollback()
-        raise RuntimeError("Shop audit storage is unavailable.")
-
-    root = advanced.setdefault("shop_item_audit_v1", {})
-    key = str(int(guild_id))
-    previous = _shop_copy.deepcopy(root.get(key, []))
-    rows = root.setdefault(key, [])
     actor_id = int(getattr(actor, "id", 0) or 0)
 
     async def emit(result, note):
@@ -1745,10 +1736,29 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
             except Exception:
                 log.exception("Shop audit delivery failed for guild %s", guild_id)
 
+    advanced = globals().get("advanced_features_data")
+    if not isinstance(advanced, dict):
+        rollback()
+        await emit("failure", "Shop audit storage is unavailable")
+        raise RuntimeError("Shop audit storage is unavailable.")
     if not (globals().get("BD_UPSTASH_URL") and globals().get("BD_UPSTASH_TOKEN")):
         rollback()
         await emit("failure", "Upstash credentials unavailable")
         raise RuntimeError("Shop changes require configured Upstash storage.")
+
+    root_had = "shop_item_audit_v1" in advanced
+    root_before = _shop_copy.deepcopy(advanced.get("shop_item_audit_v1"))
+    root = advanced.get("shop_item_audit_v1")
+    if not isinstance(root, dict):
+        root = {}
+        advanced["shop_item_audit_v1"] = root
+    key = str(int(guild_id))
+    previous = _shop_copy.deepcopy(root.get(key))
+    rows = root.get(key)
+    if not isinstance(rows, list):
+        rows = []
+        root[key] = rows
+
     timestamp = _shop_datetime.datetime.now(_shop_datetime.timezone.utc).isoformat()
     rows.append({
         "guild_id": int(guild_id), "timestamp": timestamp, "at": timestamp,
@@ -1765,14 +1775,13 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
             raise RuntimeError("The durable catalogue snapshot was not confirmed.")
     except Exception:
         rollback()
-        if previous:
-            root[key] = previous
+        if root_had:
+            advanced["shop_item_audit_v1"] = root_before
         else:
-            root.pop(key, None)
+            advanced.pop("shop_item_audit_v1", None)
         await emit("failure", "Upstash snapshot save failed")
         raise
     return True
-
 
 @economy_group.command(name="add-item-shop", description="Admin: add an item to the Catnip shop")
 @app_commands.guild_only()
