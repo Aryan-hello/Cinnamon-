@@ -2892,10 +2892,14 @@ def dashboard_home():
     if not context: return redirect(url_for("cinnamon_dashboard.login"))
     sid,guilds,eligible=context
     if not eligible:
-        body="<section class='hero'><div><h1>No manageable server found</h1><p>Add Cinnamon to a server where you are the owner or have Administrator permission, then reload.</p></div><img class='heroimg' src='/assets/cinnamon_mascot.svg' alt='Cinnamon'></section>"
+        body="<section class='hero'><div><h1>No eligible server found</h1><p>Ask a server Administrator to grant you the Cinnamon Black Market Spawn role, or use a server where you are the owner or have Administrator permission.</p></div><img class='heroimg' src='/assets/cinnamon_mascot.svg' alt='Cinnamon'></section>"
         return _page("<main class='main'>"+_header()+body+"</main>")
     guild_id=request.args.get("guild_id") or eligible[0]["id"]
-    tab=request.args.get("tab","overview"); allowed={"overview","mind","adventure","automation","moderation","engagement","achievements","quests","friendship","companions","economy","shop_items","giveaways","tickets","roles_setup","hangry","community","message_studio","analytics","activity_logs","system"}
+    guild_choice=next((g for g in eligible if str(g.get("id"))==str(guild_id)), eligible[0])
+    choice_permissions=int(guild_choice.get("permissions","0"))
+    choice_admin=bool(guild_choice.get("owner") or (choice_permissions & 0x8))
+    tab=request.args.get("tab") or ("overview" if choice_admin else "shop_items")
+    allowed={"overview","mind","adventure","automation","moderation","engagement","achievements","quests","friendship","companions","economy","shop_items","giveaways","tickets","roles_setup","hangry","community","message_studio","analytics","activity_logs","system"}
     if tab not in allowed: tab="overview"
     guild,guild_item=_get_access(sid,guilds,guild_id,required_slot="black_market_spawn" if tab=="shop_items" else None)
     state=_state(); notice=session.pop("dashboard_notice",None)
