@@ -404,8 +404,12 @@ def _all_leaf_commands() -> list:
     return sorted(leaves, key=lambda c: _command_path(c).lower())
 
 
-@bot.tree.command(name="setup", description="Guided first-time setup: create Cinnamon's channels and configure logging")
+@bot.tree.command(name="setup", description="Set up Cinnamon channels, logs and Black Market drops")
 @app_commands.guild_only()
+@app_commands.describe(
+    hangry_games_channel="Optional public channel for Hangry Games",
+    black_market_channel="Public general chat channel for 20-minute Black Market drops",
+)
 async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: discord.TextChannel | None = None, black_market_channel: discord.TextChannel | None = None):
     # Do the permission checks inside the command instead of decorator checks.
     # This guarantees that /setup is actually invokable and lets Cinnamon give
@@ -617,7 +621,8 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
         log.exception("/setup automatic recall failed in guild %s", guild.id)
     await send_log(guild.id, title="⚙️ Cinnamon setup applied", category="setup",
                    fields=[("Main logs", channels["cinnamon-logs"].mention), ("Economy logs", channels["cinnamon-economy"].mention),
-                           ("Hangry logs", channels["cinnamon-hangry"].mention), ("AI channel", channels["cinnamon-ai"].mention)])
+                           ("Hangry logs", channels["cinnamon-hangry"].mention), ("AI channel", channels["cinnamon-ai"].mention),
+                           ("Black Market drops", chosen_bm_channel.mention)])
     await send_log(guild.id, title="🧭 Dashboard audit • Cinnamon setup applied", category="dashboard",
                    description="The guided /setup flow configured Cinnamon's channels and logging routes.",
                    fields=[("Dashboard audit log", channels["cinnamon-dashboard-logs"].mention),
