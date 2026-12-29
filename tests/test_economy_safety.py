@@ -19,6 +19,20 @@ def extract_function(path, name, namespace):
     return namespace[name]
 
 
+def extract_method(path, class_name, method_name, namespace):
+    tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+    class_node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == class_name
+    )
+    node = next(
+        item for item in class_node.body
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == method_name
+    )
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+    return namespace[method_name]
+
+
 class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_market_lock_cancellation_releases_only_locks_acquired_here(self):
         namespace = {"asyncio": asyncio}
@@ -140,6 +154,95 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         ok, message = await craft(1, SimpleNamespace(id=7), "repair_rod", 1)
         self.assertFalse(ok)
         self.assertIn("don't know that recipe", message)
+
+    async def test_malformed_craft_recipe_fails_closed_without_consuming_items(self):
+        inventory = {"wood": 4}
+        namespace = {
+            "CRAFTING_RECIPES": {
+                "broken": {"name": "Broken", "output": "plank", "ingredients": {"missing_item": 1}}
+            },
+            "ECONOMY_ITEMS": {"plank": {"name": "Plank"}},
+        }
+        craft = extract_function(ROOT / "cinnamon_modules/advanced_economy.py", "craft_item", namespace)
+        ok, message = await craft(1, SimpleNamespace(id=7), "broken", 1)
+        self.assertFalse(ok)
+        self.assertIn("misconfigured", message.lower())
+        self.assertEqual(inventory, {"wood": 4})
+
+    async def test_black_market_rotation_filters_against_shared_catalogue_flags(self):
+        namespace = {
+            "random": __import__("random"),
+            "_market_date": lambda: "2026-12-29",
+            "ADVANCED_FEATURES": {},
+            "BLACK_MARKET_POOL": ["legacy_item", "disabled_item"],
+            "ECONOMY_ITEMS": {
+                "legacy_item": {"name": "Legacy", "price": 1000},
+                "disabled_item": {"name": "Disabled", "price": 1000, "black_market_enabled": False},
+                "enabled_item": {"name": "Enabled", "price": 2000, "black_market_enabled": True},
+            },
+        }
+        market = extract_function(ROOT / "cinnamon_modules/advanced_economy.py", "_market", namespace)
+        stock = market(1)["stock"]
+        self.assertIn("legacy_item", stock)
+        self.assertIn("enabled_item", stock)
+        self.assertNotIn("disabled_item", stock)
+
+    async def test_black_market_save_failure_restores_balance_inventory_stock_and_count(self):
+        from types import SimpleNamespace as NS
+
+        balances = {(1, 7): 500}
+        inventory = {}
+        listing = {"quantity": 2, "price": 200}
+        market = {"stock": {"fish": listing}}
+        purchases = {}
+        responses = []
+
+        async def failed_save():
+            return False
+
+        async def send_message(message, **kwargs):
+            responses.append(message)
+
+        async def guard(self, interaction):
+            return True
+
+        namespace = {
+            "asyncio": asyncio,
+            "_CINNAMON_SHOP_LOCKS": {},
+            "_market": lambda guild_id: market,
+            "ECONOMY_ITEMS": {"fish": {"name": "Fish", "emoji": "🐟", "black_market_enabled": True, "max_per_person": 0}},
+            "BLACK_MARKET_POOL": ["fish"],
+            "economy_balance": lambda guild_id, user_id: balances.get((guild_id, user_id), 0),
+            "economy_balances": balances,
+            "economy_inventory_for": lambda guild_id, user_id: inventory,
+            "ADVANCED_FEATURES": {"black_market_purchases": purchases},
+            "_af_key": lambda guild_id, user_id: f"{guild_id}:{user_id}",
+            "bd_save_data": failed_save,
+            "log": NS(exception=lambda *args, **kwargs: None),
+            "economy_log": None,
+        }
+        buy = extract_method(
+            ROOT / "cinnamon_modules/advanced_economy.py", "BlackMarketView", "_buy", namespace
+        )
+
+        async def unused_log(*args, **kwargs):
+            return None
+        namespace["economy_log"] = unused_log
+        harness = NS(guild_id=1, user_id=7)
+        harness._guard = guard.__get__(harness, NS)
+        harness._buy = buy.__get__(harness, NS)
+        interaction = NS(
+            data={"values": ["fish"]},
+            user=NS(id=7, __str__=lambda self: "tester"),
+            response=NS(send_message=send_message),
+        )
+        await harness._buy(interaction)
+
+        self.assertEqual(balances[(1, 7)], 500)
+        self.assertEqual(inventory, {})
+        self.assertEqual(listing["quantity"], 2)
+        self.assertEqual(purchases, {})
+        self.assertTrue(any("couldn't save" in message.lower() for message in responses))
     async def test_generic_craft_rolls_back_when_storage_raises(self):
         inventory = {"wood": 3, "stone": 2}
         crafted = {}
