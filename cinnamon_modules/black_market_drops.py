@@ -290,6 +290,16 @@ async def _bm_cleanup_guild_drop(guild, *, now=None):
         if record.get("status") == "active" and _bm_drop_is_expired(record, now):
             await _bm_expire_drop(guild, record, now=now)
             return True
+        if record.get("status") == "active":
+            channel_id = int(record.get("channel_id", 0) or 0)
+            if channel_id and guild.get_channel(channel_id) is None:
+                try:
+                    await guild.fetch_channel(channel_id)
+                except discord.NotFound:
+                    await _bm_expire_drop(guild, record, now=now, reason="channel_deleted")
+                    return True
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
         if record.get("status") == "expired" and (
                 not record.get("message_deleted", False) or not record.get("expiry_saved", False)):
             await _bm_expire_drop(guild, record, now=now, reason="retry_cleanup")
@@ -561,7 +571,7 @@ async def _bm_open_current_drop(interaction):
         return await cinnamon_send(interaction, "This Black Market drop has expired.", ephemeral=True)
     channel = interaction.guild.get_channel(int(record.get("channel_id", 0) or 0))
     if channel is None:
-        await _bm_cleanup_guild_drop(interaction.guild)
+        await _bm_expire_drop(interaction.guild, record, reason="channel_deleted")
         return await cinnamon_send(interaction, "This Black Market drop has expired because its channel is unavailable.", ephemeral=True)
     return await cinnamon_send(
         interaction,
