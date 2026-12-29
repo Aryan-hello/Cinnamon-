@@ -416,6 +416,9 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
             return False
         async def emit(*args, **kwargs):
             return None
+        async def delete_posted(guild, record):
+            message.deleted = True
+            return True
         ns = load_functions(
             ["_bm_spawn_drop"],
             {
@@ -427,6 +430,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 "_bm_scheduler_root": lambda: {},
                 "_bm_audit_root": lambda: audit_root,
                 "_bm_record_spawn_failure": emit,
+                "_bm_delete_message": delete_posted,
                 "_bm_resolve_channel": lambda guild, channel_id: channel,
                 "_bm_make_drop_items": lambda guild_id, drop_id: {
                     "rare": {"price": 10, "quantity": 1, "per_member_limit": 1}
