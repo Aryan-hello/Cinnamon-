@@ -1434,9 +1434,16 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
                     "shop_enabled": bool(item.get("shop_enabled", True)),
                 })
                 if "per_member_limit" in item:
-                    clean_item["per_member_limit"] = max(0, min(999999, int(item.get("per_member_limit", 0) or 0)))
+                    try:
+                        clean_item["per_member_limit"] = max(0, min(999999, int(item.get("per_member_limit", 0) or 0)))
+                    except (TypeError, ValueError):
+                        clean_item["per_member_limit"] = 0
                 if "black_market_enabled" in item:
-                    clean_item["black_market_enabled"] = bool(item.get("black_market_enabled"))
+                    raw_enabled = item.get("black_market_enabled")
+                    clean_item["black_market_enabled"] = (
+                        raw_enabled is True or raw_enabled == 1
+                        or (isinstance(raw_enabled, str) and raw_enabled.strip().lower() in {"true", "yes", "1"})
+                    )
                 restored_items[str(item_id)] = clean_item
         if merge_only:
             for item_id, item in restored_items.items():
