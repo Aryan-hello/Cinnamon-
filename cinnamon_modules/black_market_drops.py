@@ -608,7 +608,7 @@ async def _bm_open_current_drop(interaction):
         channel_id = 0
     channel = interaction.guild.get_channel(channel_id) if channel_id else None
     if channel is None:
-        await _bm_expire_drop(interaction.guild, record, reason="channel_deleted")
+        await _bm_cleanup_guild_drop(interaction.guild)
         return await cinnamon_send(interaction, "This Black Market drop has expired because its channel is unavailable.", ephemeral=True)
     return await cinnamon_send(
         interaction,
@@ -630,7 +630,7 @@ async def _bm_prefix_open_current_drop(ctx):
         channel_id = 0
     channel = ctx.guild.get_channel(channel_id) if channel_id else None
     if channel is None:
-        await _bm_expire_drop(ctx.guild, record, reason="channel_deleted")
+        await _bm_cleanup_guild_drop(ctx.guild)
         return await ctx.reply("This Black Market drop has expired because its channel is unavailable.", mention_author=False)
     return await ctx.reply(
         f"A Black Market drop is active in {channel.mention} until <t:{int(record['expires_at'])}:R>.",
