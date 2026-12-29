@@ -182,6 +182,7 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
             "CRAFTING_RECIPES": {
                 "missing": {"ingredients": {"missing_item": 1}, "output": "plank", "name": "Missing"},
                 "fractional": {"ingredients": {"wood": 1.5}, "output": "plank", "name": "Fractional"},
+                "valid": {"ingredients": {"wood": 1}, "output": "plank", "name": "Valid"},
             },
             "ECONOMY_ITEMS": {
                 "wood": {"name": "Wood", "emoji": "🪵"},
@@ -199,6 +200,9 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         ok, message = await craft(1, SimpleNamespace(id=7), "fractional", 1)
         self.assertFalse(ok)
         self.assertIn("misconfigured", message.lower())
+        ok, message = await craft(1, SimpleNamespace(id=7), "valid", 1.5)
+        self.assertFalse(ok)
+        self.assertIn("whole number", message.lower())
         self.assertEqual(inventory, before)
 
     async def test_generic_craft_rolls_back_when_storage_raises(self):
