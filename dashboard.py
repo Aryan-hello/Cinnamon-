@@ -3888,18 +3888,28 @@ def dashboard_action():
             if action=="economy_item_save" and item_id not in items: raise ValueError("That shop item no longer exists.")
             name=request.form.get("name","").strip(); price=int(request.form.get("price","0")); limit=int(request.form.get("max_per_person","0"))
             if not name or len(name)>80 or not 1<=price<=10000000 or not 0<=limit<=999999: raise ValueError("Check item name, price (1–10,000,000) and limit (0–999,999).")
+            previous_price = int(items.get(item_id, {}).get("price", 0) or 0) if action == "economy_item_save" else None
+            before_catalog = copy.deepcopy(items)
             items[item_id]={"name":name,"price":price,"emoji":request.form.get("emoji","🐾")[:8] or "🐾","description":request.form.get("description","")[:300],"max_per_person":limit,"shop_enabled":True,"pet_abilities_enabled":"pet_abilities_enabled" in request.form}
-            _save(); _audit(gid,actor,"Dashboard: shop item saved",f"{item_id}: {name}, {price} Catnip")
-            send_log=state.get("send_log")
-            if callable(send_log): _run_bot(send_log(gid,title="🛒 Shop item added" if action=="economy_item_add" else "✏️ Shop item edited",category="economy",fields=[("Action","Added" if action=="economy_item_add" else "Edited"),("Admin",str(actor)),("Item ID",item_id),("Name",name),("Price",str(price)),("Emoji",items[item_id]["emoji"]),("Description",items[item_id]["description"]),("Per-person limit",str(limit)),("Shop enabled","true"),("Catalog scope","Global shared shop")]))
+            price_detail = f"initial price={price} Catnip" if previous_price is None else f"price {previous_price} -> {price} Catnip"
+            def rollback_legacy_shop_save():
+                items.clear(); items.update(before_catalog)
+            _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
+                "Item created" if action == "economy_item_add" else "Item edited",
+                f"{item_id}: {name}; {price_detail}.",
+                rollback_legacy_shop_save)
             session["dashboard_notice"]="Shop item saved."
         elif action=="economy_item_remove":
             item_id=request.form.get("item_id","").strip()
             if item_id not in state["ECONOMY_ITEMS"]: raise ValueError("That shop item no longer exists.")
+            before_catalog = copy.deepcopy(state["ECONOMY_ITEMS"])
             removed_item=state["ECONOMY_ITEMS"].pop(item_id)
-            _save(); _audit(gid,actor,"Dashboard: shop item removed",f"Removed catalog item {item_id}; existing member inventories were preserved.")
-            send_log=state.get("send_log")
-            if callable(send_log): _run_bot(send_log(gid,title="🗑️ Shop item removed",category="economy",fields=[("Action","Removed"),("Admin",str(actor)),("Item ID",item_id),("Name",removed_item.get("name",item_id)),("Price",str(removed_item.get("price",1))),("Emoji",removed_item.get("emoji","🐾")),("Description",removed_item.get("description","")[:300]),("Per-person limit",str(removed_item.get("max_per_person",0))),("Catalog scope","Global shared shop")]))
+            def rollback_legacy_shop_remove():
+                state["ECONOMY_ITEMS"].clear(); state["ECONOMY_ITEMS"].update(before_catalog)
+            _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
+                "Item removed",
+                f"Removed catalog item {item_id}; last price={int(removed_item.get('price',1))} Catnip; existing member inventories were preserved.",
+                rollback_legacy_shop_remove)
             session["dashboard_notice"]="Shop item removed. Existing inventories were preserved."
         elif action=="role_bonus_save":
             role_id=request.form.get("role_id","").strip()
