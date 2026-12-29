@@ -173,6 +173,8 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
             ["_bm_cleanup_guild_drop", "_bm_drop_is_expired"],
             {
                 "_bm_drop_root": lambda: root,
+                "_BM_DROP_LOCKS": {},
+                "_bm_asyncio": asyncio,
                 "_bm_drop_is_expired": lambda record, now=None: record["expires_at"] <= now,
                 "_bm_expire_drop": expire,
                 "_BM_REGISTERED_MESSAGES": set(),
