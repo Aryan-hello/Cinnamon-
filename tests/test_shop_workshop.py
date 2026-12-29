@@ -33,7 +33,7 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn("UPSTASH_REDIS_REST_URL", self.dashboard)
         self.assertIn("UPSTASH_REDIS_REST_TOKEN", self.dashboard)
         self.assertIn("shop_item_audit_v1", self.dashboard)
-        self.assertIn('"Audit storage", "Upstash snapshot committed"', self.dashboard)
+        self.assertIn('"Audit storage", str(storage_note)', self.dashboard)
         self.assertIn('"shop_items"', self.dashboard)
 
     def test_crafting_recipe_definitions_are_restored_after_snapshot_load(self):
