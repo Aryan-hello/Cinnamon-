@@ -761,6 +761,9 @@ async def black_market_cmd(interaction: discord.Interaction):
 @bot.command(name="blackmarket", aliases=["black-market"])
 @commands.guild_only()
 async def prefix_black_market(ctx):
+    drop_opener = globals().get("_bm_prefix_open_current_drop")
+    if callable(drop_opener):
+        return await drop_opener(ctx)
     market = _market(ctx.guild.id)
     lines=[]
     for item_id, listing in market["stock"].items():
