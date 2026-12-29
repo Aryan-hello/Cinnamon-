@@ -1601,7 +1601,7 @@ def _moderation(guild, state):
     )
     portal_controls = ""
     if portal_url:
-        portal_controls += "<div class='field'><label>Member appeal portal link</label><input readonly value='" + _esc(portal_url) + "' onclick='this.select()'><small>Share this link with members. Discord sign-in is required; banned former members can appeal too.</small></div>"
+        portal_controls += "<div class='field'><label>Member appeal portal link</label><input readonly value='" + _esc(portal_url) + "'><small>Share this link with members. Discord sign-in is required; banned former members can appeal too.</small></div>"
     portal_controls += (
         "<div class='actions'><form method='post' action='/dashboard/action'>" + _csrf_input() +
         "<input type='hidden' name='guild_id' value='" + str(gid) + "'><input type='hidden' name='action' value='appeal_portal_publish'>" +
