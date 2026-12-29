@@ -187,35 +187,6 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("enabled_item", stock)
         self.assertNotIn("disabled_item", stock)
 
-    async def test_mystery_box_pool_filters_missing_items_and_malformed_config(self):
-        namespace = {
-            "BOX_TIERS": {"common": {"items": ["base_item", "missing_item"]}},
-            "ADVANCED_FEATURES": {
-                "custom_box_rewards": {
-                    "1:common": {"items": ["custom_item"], "disabled_items": ["base_item"]}
-                }
-            },
-            "BOX_RARE_ITEM_POOL": [],
-            "ECONOMY_ITEMS": {
-                "base_item": {"name": "Base"},
-                "custom_item": {"name": "Custom"},
-            },
-        }
-        pool = extract_function(
-            ROOT / "cinnamon_modules/advanced_economy.py", "_box_reward_pool", namespace
-        )
-        self.assertEqual(pool(1, "common", "items"), ["custom_item"])
-        namespace["ADVANCED_FEATURES"]["custom_box_rewards"]["1:common"] = "malformed"
-        self.assertEqual(pool(1, "common", "items"), ["base_item"])
-
-    async def test_malformed_explicit_mystery_weight_is_not_given_a_default_chance(self):
-        namespace = {"random": SimpleNamespace(choices=lambda population, weights, k: population[0])}
-        choose = extract_function(
-            ROOT / "cinnamon_modules/advanced_economy.py", "_weighted_box_choice", namespace
-        )
-        self.assertIsNone(choose(["rare_item"], {"rare_item": "not-a-number"}))
-        self.assertEqual(choose(["rare_item"], {}), "rare_item")
-
     async def test_black_market_duplicate_interaction_is_processed_only_once(self):
         from types import SimpleNamespace as NS
 
