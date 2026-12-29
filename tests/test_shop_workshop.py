@@ -97,6 +97,14 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn("interaction_id in receipts", self.advanced)
         self.assertIn("del receipts[:-500]", self.advanced)
 
+    def test_discord_and_dashboard_item_editors_share_black_market_flag(self):
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        self.assertIn("black_market_enabled: bool = False", economy)
+        self.assertIn("black_market_enabled: bool | None = None", economy)
+        self.assertIn('"black_market_enabled": bool(black_market_enabled)', economy)
+        self.assertIn('if black_market_enabled is not None: item["black_market_enabled"]', economy)
+        self.assertIn('name=\'black_market_enabled\'', self.dashboard)
+
 
 if __name__ == "__main__":
     unittest.main()
