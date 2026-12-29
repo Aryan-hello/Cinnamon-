@@ -332,16 +332,13 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 "bd_save_data": save,
                 "time": SimpleNamespace(time=lambda: 1000),
                 "_bm_uuid": SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="drop-manual")),
-                "discord": SimpleNamespace(
-                    Embed=Embed, Color=SimpleNamespace(__call__=lambda value: value),
-                ),
+                "discord": SimpleNamespace(Embed=Embed, Color=lambda value: value),
                 "BlackMarketDropView": View,
                 "ECONOMY_ITEMS": {"rare": {"name": "Rare", "emoji": "💎"}},
                 "bot": SimpleNamespace(add_view=lambda *args, **kwargs: None),
                 "log": SimpleNamespace(exception=lambda *a, **k: None),
             },
         )
-        ns["discord"]["Color"] = lambda value: value
         guild = SimpleNamespace(id=1, me=object(), default_role=object())
         ok, message_text = await ns["_bm_spawn_drop"](guild, actor_id=77, source="manual")
         self.assertTrue(ok, message_text)
