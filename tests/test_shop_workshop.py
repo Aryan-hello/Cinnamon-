@@ -61,6 +61,33 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn('current["category"] = "grow_a_garden"', self.runtime)
         self.assertIn('current["category"] = "grow_a_garden"', (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8"))
 
+    def test_black_market_eligibility_uses_the_shared_catalogue(self):
+        self.assertIn("black_market_enabled", self.dashboard)
+        self.assertIn("black_market_enabled", self.advanced)
+        self.assertIn("for item_id, item in ECONOMY_ITEMS.items()", self.advanced)
+        self.assertIn("item.get(\"black_market_enabled\", str(item_id) in BLACK_MARKET_POOL)", self.advanced)
+        self.assertIn("if not saved:", self.advanced)
+        self.assertIn("Black Market purchase rolled back", self.advanced)
+
+    def test_shop_audit_events_include_guild_actor_and_result(self):
+        helper = self.dashboard[
+            self.dashboard.index("def _shop_workshop_commit"):
+            self.dashboard.index("def _shop_items")
+        ]
+        for field in ('"guild_id"', '"actor_id"', '"result": "success"', 'external_audit("failure")'):
+            self.assertIn(field, helper)
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        command_helper = economy[
+            economy.index("async def _economy_shop_catalog_commit"):
+            economy.index('@economy_group.command(name="add-item-shop"')
+        ]
+        self.assertIn('"result": "success"', command_helper)
+        self.assertIn('"result": "failure"', command_helper)
+
+    def test_dashboard_shop_removal_audit_keeps_last_known_price(self):
+        self.assertIn("last known price {int(before.get('price', 0) or 0)} Catnip", self.dashboard)
+        self.assertIn("Item removed from shop", self.dashboard)
+
 
 if __name__ == "__main__":
     unittest.main()
