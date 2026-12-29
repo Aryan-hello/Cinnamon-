@@ -161,6 +161,21 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ns["_bm_drop_is_expired"](record, now=1200))
         self.assertEqual(audit[0][1], "Black Market drop expired")
 
+    async def test_late_slash_open_gets_ephemeral_expired_response(self):
+        responses = []
+        async def send(interaction, message, ephemeral=False):
+            responses.append((message, ephemeral))
+        ns = load_functions(
+            ["_bm_open_current_drop"],
+            {
+                "_bm_drop_root": lambda: {"1": {"drop_id": "expired", "status": "expired"}},
+                "cinnamon_send": send,
+            },
+        )
+        interaction = SimpleNamespace(guild=SimpleNamespace(id=1))
+        await ns["_bm_open_current_drop"](interaction)
+        self.assertEqual(responses, [("This Black Market drop has expired.", True)])
+
     async def test_startup_cleanup_expires_drop_that_elapsed_during_restart(self):
         deleted = []
         async def expire(guild, record, **kwargs):
