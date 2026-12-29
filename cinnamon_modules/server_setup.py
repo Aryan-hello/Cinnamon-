@@ -564,10 +564,17 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
     social.setdefault("next_at", time.time() + random.randint(3600, 7200))
 
     # Black Market drops use a public general chat channel selected per guild.
-    bm_root = advanced_features_data.setdefault("black_market_drop_config_v1", {})
+    bm_root = advanced_features_data.get("black_market_drop_config_v1")
+    if not isinstance(bm_root, dict):
+        bm_root = {}
+        advanced_features_data["black_market_drop_config_v1"] = bm_root
     bm_key = str(guild.id)
     previous_bm_config = __import__("copy").deepcopy(bm_root.get(bm_key))
-    previous_bm_channel = guild.get_channel(int((previous_bm_config or {}).get("channel_id", 0) or 0)) if isinstance(previous_bm_config, dict) else None
+    try:
+        previous_bm_channel_id = int((previous_bm_config or {}).get("channel_id", 0) or 0) if isinstance(previous_bm_config, dict) else 0
+    except (TypeError, ValueError):
+        previous_bm_channel_id = 0
+    previous_bm_channel = guild.get_channel(previous_bm_channel_id) if previous_bm_channel_id else None
     chosen_bm_channel = black_market_channel or previous_bm_channel
     if chosen_bm_channel is None:
         chosen_bm_channel = next((ch for ch in guild.text_channels
