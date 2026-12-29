@@ -68,5 +68,52 @@ class ShopItemRuntimeTests(unittest.TestCase):
         ast.parse(self.dashboard)
 
 
+    def test_catalogue_admin_mutations_share_durable_shop_audit_commit(self):
+        self.assertIn("async def _economy_shop_catalog_commit", self.economy)
+        helper = self.economy[
+            self.economy.index("async def _economy_shop_catalog_commit"):
+            self.economy.index('@economy_group.command(name="add-item-shop"')
+        ]
+        self.assertIn('"shop_item_audit_v1"', helper)
+        self.assertIn('"actor_id"', helper)
+        self.assertIn('"details"', helper)
+        self.assertIn("await bd_save_data()", helper)
+        self.assertIn("rollback()", helper)
+        self.assertIn("del rows[:-500]", helper)
+
+    def test_price_edits_record_before_and_after_values(self):
+        edit = self.economy[
+            self.economy.index("async def economy_edit_shop_item_cmd"):
+            self.economy.index('@economy_group.command(name="remove-item-shop"')
+        ]
+        self.assertIn("old_price", edit)
+        self.assertIn("new_price", edit)
+        self.assertIn("price changed:", edit)
+        self.assertIn("Price change", edit)
+        self.assertIn("await _economy_shop_catalog_commit(", edit)
+
+        dashboard = (ROOT / "dashboard.py").read_text(encoding="utf-8")
+        self.assertIn("previous_price = int(previous_item.get", dashboard)
+        self.assertIn("price {previous_price} -> {price} Catnip", dashboard)
+
+    def test_catalogue_add_and_remove_are_audited_and_rollback_on_save_failure(self):
+        add = self.economy[
+            self.economy.index("async def economy_add_item_shop_cmd"):
+            self.economy.index("async def autocomplete_shop_item_ids")
+        ]
+        remove = self.economy[
+            self.economy.index("async def economy_remove_item_shop_cmd"):
+            self.economy.index('@economy_group.command(name="add-role-income"')
+        ]
+        self.assertIn('"Item created"', add)
+        self.assertIn("initial price=", add)
+        self.assertIn("rollback_shop_add", add)
+        self.assertIn('"Item removed"', remove)
+        self.assertIn("last price=", remove)
+        self.assertIn("rollback_shop_remove", remove)
+        self.assertIn("await _economy_shop_catalog_commit(", add)
+        self.assertIn("await _economy_shop_catalog_commit(", remove)
+
+
 if __name__ == "__main__":
     unittest.main()
