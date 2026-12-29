@@ -3775,8 +3775,9 @@ def dashboard_action():
             if not channel or getattr(channel,"guild",None).id != gid:
                 raise ValueError("Choose a text channel in this server.")
             perms=channel.permissions_for(guild.me)
-            if not perms.send_messages or not perms.embed_links:
-                raise ValueError("Cinnamon needs Send Messages and Embed Links in the selected channel.")
+            public_perms=channel.permissions_for(guild.default_role)
+            if not perms.send_messages or not perms.embed_links or not public_perms.view_channel:
+                raise ValueError("Choose a public channel where Cinnamon can send messages and embeds.")
             root=state.setdefault("advanced_features_data",{}).setdefault("black_market_drop_config_v1",{})
             key=str(gid); previous=copy.deepcopy(root.get(key))
             root[key]={"channel_id":int(channel.id)}
