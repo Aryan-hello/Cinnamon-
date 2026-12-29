@@ -3643,6 +3643,8 @@ def dashboard_action():
                 except ValueError:
                     raise ValueError("Expiry must be a valid ISO date/time, for example 2026-12-31T23:59:00+00:00.")
             before = copy.deepcopy(items)
+            previous_item = before.get(item_id, {})
+            previous_price = int(previous_item.get("price", 0) or 0) if isinstance(previous_item, dict) else 0
             updated = dict(items.get(item_id, {}))
             updated.update({
                 "name": name, "price": price,
@@ -3676,7 +3678,7 @@ def dashboard_action():
                 items.clear(); items.update(before)
             _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
                 "Item created" if action == "shop_item_add" else "Item edited",
-                f"{item_id}: {name}; price={price} Catnip; shop_enabled={updated['shop_enabled']}; craftable={updated['craftable']}; "
+                f"{item_id}: {name}; " + (f"initial price={price} Catnip; " if action == "shop_item_add" else f"price {previous_price} -> {price} Catnip; ") + f"shop_enabled={updated['shop_enabled']}; craftable={updated['craftable']}; "
                 f"stock={'unlimited' if updated['stock_unlimited'] else updated['stock_quantity']}; expires_at={updated['expires_at'] or 'never'}; "
                 f"usable={updated['usable']}; reusable={updated['reusable']}; use_cooldown_seconds={updated['use_cooldown_seconds']}; "
                 f"purchase_requirements={len(updated['purchase_requirements'])} sections; use_requirements={len(updated['use_requirements'])} sections; "
