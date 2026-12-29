@@ -1395,10 +1395,13 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
                 }
             raw_category_weights = pools.get("category_weights", {})
             if isinstance(raw_category_weights, dict):
+                valid_categories = {
+                    str(kind) for _weight, kind in globals().get("MYSTERY_REWARDS", [])
+                }
                 clean["category_weights"] = {
                     str(category): max(1, min(1000000, int(weight)))
                     for category, weight in raw_category_weights.items()
-                    if str(category) in {"items", "materials", "rare_items"}
+                    if str(category) in valid_categories
                     and str(weight).lstrip("-").isdigit()
                     and not isinstance(weight, bool) and int(weight) > 0
                 }
