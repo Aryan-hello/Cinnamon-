@@ -3791,14 +3791,20 @@ def dashboard_action():
             public_perms=channel.permissions_for(guild.default_role)
             if not perms.send_messages or not perms.embed_links or not public_perms.view_channel:
                 raise ValueError("Choose a public channel where Cinnamon can send messages and embeds.")
-            root=state.setdefault("advanced_features_data",{}).setdefault("black_market_drop_config_v1",{})
+            advanced=state.setdefault("advanced_features_data",{})
+            root_before=copy.deepcopy(advanced.get("black_market_drop_config_v1"))
+            root_had="black_market_drop_config_v1" in advanced
+            root=advanced.get("black_market_drop_config_v1")
+            if not isinstance(root,dict):
+                root={}
+                advanced["black_market_drop_config_v1"]=root
             key=str(gid); previous=copy.deepcopy(root.get(key))
             root[key]={"channel_id":int(channel.id)}
             try:
                 _save()
             except Exception:
-                if previous is None: root.pop(key,None)
-                else: root[key]=previous
+                if root_had: advanced["black_market_drop_config_v1"]=root_before
+                else: advanced.pop("black_market_drop_config_v1",None)
                 raise
             _audit(gid,actor,"Black Market drop channel updated",f"Channel {channel.mention} ({channel.id}).")
             session["dashboard_notice"]="Black Market drop channel saved to durable storage."
