@@ -152,6 +152,8 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
             {
                 "_bm_copy": copy,
                 "_bm_audit_root": lambda: audit_root,
+                "_bm_remove_cleanup": lambda *args: None,
+                "_bm_queue_cleanup": lambda *args: None,
                 "_bm_delete_message": delete_message,
                 "_bm_append_audit": lambda *args: audit.append(args),
                 "_bm_emit_log": emit,
