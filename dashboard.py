@@ -531,10 +531,6 @@ def _shop_items(guild, state):
         "<p class='muted'>Restore missing built-in items from Cinnamon's bundled catalogue. Existing custom items and edited settings are preserved.</p>"
         + restore_form + "</article>"
     )
-    return (
-        "<h1>Shop & Items Workshop</h1><p class='muted'>Create and manage shop items, crafting recipes, Mystery Box reward pools and their relative weights without editing code.</p>"
-        f"<div class='statusline' style='margin-bottom:16px'>{storage}<span class='pill'>{len(shop)} catalogue items</span><span class='pill'>{len(recipes)} active recipes</span></div>"
-        "<div class='grid'><article class='card full'><h2>Dedicated change log</h2><p class='muted'>Current destination: " +
     bm_cfg_root = advanced.get("black_market_drop_config_v1", {}) if isinstance(advanced, dict) else {}
     if not isinstance(bm_cfg_root, dict):
         bm_cfg_root = {}
@@ -569,9 +565,15 @@ def _shop_items(guild, state):
         "</p><p class='muted'>The daily drop is scheduled once per day. Staff can also spawn a fresh drop manually; each drop has independent per-member purchase caps.</p>" +
         bm_channel_form + bm_spawn_form + "</article>"
     )
+    return (
+        "<h1>Shop & Items Workshop</h1><p class='muted'>Create and manage shop items, crafting recipes, Mystery Box reward pools and their relative weights without editing code.</p>"
+        f"<div class='statusline' style='margin-bottom:16px'>{storage}<span class='pill'>{len(shop)} catalogue items</span><span class='pill'>{len(recipes)} active recipes</span></div>"
+        "<div class='grid'><article class='card full'><h2>Dedicated change log</h2><p class='muted'>Current destination: " +
         _esc(channel.mention if channel else "Not configured") + "</p>" + channel_form + "</article>"
-        + restore_card + shop_editor_ui + "<article class='card full'><h2>Active crafting recipes</h2></article>" + recipe_grid + recipe_create_dialog + "".join(recipe_dialogs)
-        + "<div class='shop-box-grid'>" + "".join(box_cards) + "</div>" + "".join(box_dialogs) + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
+        + black_market_drop_card + restore_card + shop_editor_ui
+        + "<article class='card full'><h2>Active crafting recipes</h2></article>" + recipe_grid + recipe_create_dialog + "".join(recipe_dialogs)
+        + "<div class='shop-box-grid'>" + "".join(box_cards) + "</div>" + "".join(box_dialogs)
+        + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
     )
 
 
