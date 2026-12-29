@@ -318,7 +318,11 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
             "_CINNAMON_SHOP_LOCKS": {},
             "economy_inventory_for": lambda guild_id, user_id: inventory,
             "CRAFTING_RECIPES": {"test": {"ingredients": {"wood": 2, "stone": 1}, "output": "plank", "name": "Test Plank"}},
-            "ECONOMY_ITEMS": {"plank": {"name": "Plank", "emoji": "🪵", "max_per_person": 0}},
+            "ECONOMY_ITEMS": {
+                "plank": {"name": "Plank", "emoji": "🪵", "max_per_person": 0},
+                "wood": {"name": "Wood", "emoji": "🪵"},
+                "stone": {"name": "Stone", "emoji": "🪨"},
+            },
             "ADVANCED_FEATURES": {"crafted_counts": crafted},
             "_af_key": lambda guild_id, user_id: f"{guild_id}:{user_id}",
             "bd_save_data": broken_save,
