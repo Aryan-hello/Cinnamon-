@@ -156,6 +156,39 @@ class PersistenceBehaviorTests(unittest.TestCase):
         self.assertEqual(restored["ECONOMY_ITEMS"]["fish"]["price"], 1000)
         self.assertEqual(restored["ECONOMY_ITEMS"]["small_box"]["price"], 50)
 
+    def test_black_market_channel_scheduler_drop_and_member_caps_survive_restart(self):
+        ns = persistence_runtime()
+        advanced = ns["advanced_features_data"]
+        advanced["black_market_drop_config_v1"] = {"11": {"channel_id": 501}}
+        advanced["black_market_drop_scheduler_v1"] = {"11": {"last_drop_date": "2026-12-29"}}
+        advanced["black_market_drops_v1"] = {
+            "11": {
+                "drop_id": "drop-123",
+                "channel_id": 501,
+                "message_id": 502,
+                "spawned_at": 1000,
+                "expires_at": 2200,
+                "status": "active",
+                "items": {"rare": {"price": 100, "quantity": 2, "per_member_limit": 1}},
+                "purchase_counts": {"42": {"rare": 1}},
+                "processed_interactions": ["interaction-1"],
+            }
+        }
+        advanced["black_market_drop_audit_v1"] = {
+            "11": [{"guild_id": 11, "actor_id": 42, "action": "Black Market drop spawned",
+                    "result": "success", "timestamp": 1000}]
+        }
+
+        restored = restart(ns)
+        saved = restored["advanced_features_data"]
+
+        self.assertEqual(saved["black_market_drop_config_v1"]["11"]["channel_id"], 501)
+        self.assertEqual(saved["black_market_drop_scheduler_v1"]["11"]["last_drop_date"], "2026-12-29")
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["drop_id"], "drop-123")
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["purchase_counts"]["42"]["rare"], 1)
+        self.assertEqual(saved["black_market_drops_v1"]["11"]["processed_interactions"], ["interaction-1"])
+        self.assertEqual(saved["black_market_drop_audit_v1"]["11"][0]["result"], "success")
+
     def test_legacy_snapshots_keep_defaults_and_shop_price_migration(self):
         ns = persistence_runtime()
         catalog = copy.deepcopy(ns["ECONOMY_ITEMS"])
