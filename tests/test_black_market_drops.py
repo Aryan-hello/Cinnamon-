@@ -1,0 +1,269 @@
+"""Focused regressions for durable 20-minute Black Market drops."""
+import ast
+import asyncio
+import copy
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "cinnamon_modules" / "black_market_drops.py"
+
+
+def load_functions(names, namespace):
+    tree = ast.parse(MODULE.read_text(encoding="utf-8"))
+    nodes = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names
+    ]
+    found = {node.name for node in nodes}
+    missing = set(names) - found
+    if missing:
+        raise AssertionError(f"Missing helpers: {sorted(missing)}")
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(MODULE), "exec"), namespace)
+    return namespace
+
+
+def drop_namespace(root, *, save_result=True, now=1000):
+    async def save():
+        return save_result
+
+    async def noop(*args, **kwargs):
+        return None
+
+    ns = {
+        "_BM_DROP_LOCKS": {},
+        "_BM_REGISTERED_MESSAGES": set(),
+        "_bm_asyncio": asyncio,
+        "_bm_copy": copy,
+        "_bm_drop_root": lambda: root,
+        "_bm_member_cap_reached": None,
+        "_bm_drop_is_expired": None,
+        "_bm_append_audit": lambda *args, **kwargs: None,
+        "_bm_emit_log": noop,
+        "bd_save_data": save,
+        "economy_log": noop,
+        "economy_balances": {(1, 9): 1000},
+        "economy_inventory_for": lambda gid, uid: inventories.setdefault((int(gid), int(uid)), {}),
+        "economy_balance": lambda gid, uid: balances.get((int(gid), int(uid)), 0),
+        "ECONOMY_ITEMS": {
+            "rare": {"name": "Rare", "emoji": "💎"},
+            "common": {"name": "Common", "emoji": "🐾"},
+        },
+        "time": SimpleNamespace(time=lambda: now),
+        "log": SimpleNamespace(error=lambda *a, **k: None, exception=lambda *a, **k: None),
+    }
+    balances = ns["economy_balances"]
+    inventories = {}
+    ns["_test_inventories"] = inventories
+    return ns
+
+
+class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def test_twenty_minute_window_and_daily_scheduler_are_deterministic(self):
+        ns = load_functions(
+            ["_bm_drop_is_expired", "_bm_daily_spawn_due"],
+            {"time": SimpleNamespace(time=lambda: 1000)},
+        )
+        expired = ns["_bm_drop_is_expired"]
+        due = ns["_bm_daily_spawn_due"]
+        record = {"status": "active", "expires_at": 2200}
+        self.assertFalse(expired(record, now=2199))
+        self.assertTrue(expired(record, now=2200))
+        self.assertTrue(expired({"status": "expired", "expires_at": 9999}, now=1000))
+        self.assertTrue(due(None, "2026-12-29"))
+        self.assertFalse(due("2026-12-29", "2026-12-29"))
+        self.assertTrue(due("2026-12-28", "2026-12-29"))
+
+    def test_per_member_caps_one_and_ten_reset_only_with_a_new_drop(self):
+        ns = load_functions(["_bm_member_cap_reached"], {})
+        cap = ns["_bm_member_cap_reached"]
+        record = {"purchase_counts": {"9": {"rare": 1, "common": 9}}}
+        self.assertTrue(cap(record, 9, "rare", 1))
+        self.assertFalse(cap(record, 9, "common", 10))
+        record["purchase_counts"]["9"]["common"] = 10
+        self.assertTrue(cap(record, 9, "common", 10))
+        next_drop = {"drop_id": "new-drop", "purchase_counts": {}}
+        self.assertFalse(cap(next_drop, 9, "rare", 1))
+        self.assertFalse(cap(next_drop, 9, "common", 10))
+
+    def test_manual_spawn_permission_denies_unconfigured_and_unauthorized_members(self):
+        ns = load_functions(
+            ["_bm_manual_spawn_allowed"],
+            {"cinnamon_command_access_decision": lambda member, slot: member.decision},
+        )
+        allowed = SimpleNamespace(decision=True)
+        denied = SimpleNamespace(decision=False)
+        unconfigured_non_admin = SimpleNamespace(
+            decision=None, guild_permissions=SimpleNamespace(administrator=False),
+            id=5, guild=SimpleNamespace(owner_id=1),
+        )
+        admin = SimpleNamespace(
+            decision=None, guild_permissions=SimpleNamespace(administrator=True),
+            id=5, guild=SimpleNamespace(owner_id=1),
+        )
+        self.assertTrue(ns["_bm_manual_spawn_allowed"](allowed))
+        self.assertFalse(ns["_bm_manual_spawn_allowed"](denied))
+        self.assertFalse(ns["_bm_manual_spawn_allowed"](unconfigured_non_admin))
+        self.assertTrue(ns["_bm_manual_spawn_allowed"](admin))
+
+    def test_deleted_configured_channel_falls_back_to_public_general(self):
+        class Channel:
+            def __init__(self, name):
+                self.name = name
+            def permissions_for(self, member):
+                return SimpleNamespace(send_messages=True, embed_links=True)
+
+        general = Channel("general")
+        fallback = SimpleNamespace(
+            get_channel=lambda channel_id: None,
+            system_channel=None,
+            text_channels=[Channel("random"), general],
+            me=object(),
+        )
+        ns = load_functions(["_bm_resolve_channel"], {})
+        self.assertIs(ns["_bm_resolve_channel"](fallback, 123), general)
+        fallback.text_channels = [Channel("random")]
+        self.assertIsNone(ns["_bm_resolve_channel"](fallback, 123))
+
+    async def test_expiry_deletes_message_marks_record_and_blocks_late_open(self):
+        deleted = []
+        async def delete_message(guild, drop):
+            deleted.append(drop["message_id"])
+            return True
+        async def save():
+            return True
+        async def emit(*args, **kwargs):
+            return None
+        audit = []
+        ns = load_functions(
+            ["_bm_expire_drop", "_bm_drop_is_expired"],
+            {
+                "_bm_delete_message": delete_message,
+                "_bm_append_audit": lambda *args: audit.append(args),
+                "_bm_emit_log": emit,
+                "bd_save_data": save,
+                "time": SimpleNamespace(time=lambda: 1200),
+                "log": SimpleNamespace(error=lambda *a, **k: None),
+            },
+        )
+        guild = SimpleNamespace(id=1)
+        record = {
+            "drop_id": "drop-1", "status": "active", "channel_id": 10,
+            "message_id": 20, "expires_at": 1200,
+        }
+        self.assertTrue(await ns["_bm_expire_drop"](guild, record, now=1200))
+        self.assertEqual(deleted, [20])
+        self.assertEqual(record["status"], "expired")
+        self.assertTrue(record["message_deleted"])
+        self.assertTrue(record["expiry_saved"])
+        self.assertTrue(ns["_bm_drop_is_expired"](record, now=1200))
+        self.assertEqual(audit[0][1], "Black Market drop expired")
+
+    async def test_startup_cleanup_expires_drop_that_elapsed_during_restart(self):
+        deleted = []
+        async def expire(guild, record, **kwargs):
+            deleted.append(record["message_id"])
+            record.update(status="expired", message_deleted=True, expiry_saved=True)
+            return True
+        root = {"1": {"drop_id": "old", "status": "active", "expires_at": 500,
+                      "message_id": 22, "channel_id": 11}}
+        ns = load_functions(
+            ["_bm_cleanup_guild_drop", "_bm_drop_is_expired"],
+            {
+                "_bm_drop_root": lambda: root,
+                "_bm_drop_is_expired": lambda record, now=None: record["expires_at"] <= now,
+                "_bm_expire_drop": expire,
+                "_BM_REGISTERED_MESSAGES": set(),
+                "time": SimpleNamespace(time=lambda: 1000),
+            },
+        )
+        changed = await ns["_bm_cleanup_guild_drop"](SimpleNamespace(id=1), now=1000)
+        self.assertTrue(changed)
+        self.assertEqual(deleted, [22])
+        self.assertEqual(root["1"]["status"], "expired")
+
+    async def test_drop_purchase_enforces_caps_and_deduplicates_retries(self):
+        root = {"1": {
+            "drop_id": "drop-2", "status": "active", "expires_at": 9999,
+            "items": {
+                "rare": {"price": 10, "quantity": 10, "per_member_limit": 1},
+                "common": {"price": 5, "quantity": 20, "per_member_limit": 10},
+            },
+            "purchase_counts": {},
+        }}
+        ns = drop_namespace(root, save_result=True, now=1000)
+        ns["time"] = SimpleNamespace(time=lambda: 1000)
+        load_functions(
+            ["_bm_purchase_drop_item", "_bm_drop_is_expired", "_bm_member_cap_reached"],
+            {
+                **ns,
+                "_bm_drop_is_expired": lambda record, now=None: record.get("status") != "active" or record["expires_at"] <= now,
+                "_bm_member_cap_reached": load_functions(["_bm_member_cap_reached"], {})["_bm_member_cap_reached"],
+            },
+        )
+        buy = ns["_bm_purchase_drop_item"]
+        ok, _ = await buy(1, "drop-2", 9, "rare", interaction_id="int-1")
+        self.assertTrue(ok)
+        ok, message = await buy(1, "drop-2", 9, "rare", interaction_id="int-2")
+        self.assertFalse(ok)
+        self.assertIn("limit", message)
+        ok, _ = await buy(1, "drop-2", 9, "common", interaction_id="int-3")
+        self.assertTrue(ok)
+        ok, message = await buy(1, "drop-2", 9, "common", interaction_id="int-3")
+        self.assertFalse(ok)
+        self.assertIn("already processed", message)
+        for index in range(4, 13):
+            ok, _ = await buy(1, "drop-2", 9, "common", interaction_id=f"int-{index}")
+            self.assertTrue(ok)
+        ok, message = await buy(1, "drop-2", 9, "common", interaction_id="int-13")
+        self.assertFalse(ok)
+        self.assertIn("limit", message)
+        self.assertEqual(root["1"]["purchase_counts"]["9"], {"rare": 1, "common": 10})
+        self.assertEqual(root["1"]["processed_interactions"][-1], "int-12")
+
+    async def test_purchase_save_failure_restores_catnip_inventory_stock_and_caps(self):
+        root = {"1": {
+            "drop_id": "drop-3", "status": "active", "expires_at": 9999,
+            "items": {"rare": {"price": 25, "quantity": 2, "per_member_limit": 1}},
+            "purchase_counts": {},
+        }}
+        ns = drop_namespace(root, save_result=False, now=1000)
+        ns["time"] = SimpleNamespace(time=lambda: 1000)
+        load_functions(
+            ["_bm_purchase_drop_item", "_bm_drop_is_expired", "_bm_member_cap_reached"],
+            {
+                **ns,
+                "_bm_drop_is_expired": lambda record, now=None: record.get("status") != "active" or record["expires_at"] <= now,
+                "_bm_member_cap_reached": load_functions(["_bm_member_cap_reached"], {})["_bm_member_cap_reached"],
+            },
+        )
+        before_balance = ns["economy_balances"][(1, 9)]
+        ok, message = await ns["_bm_purchase_drop_item"](1, "drop-3", 9, "rare", interaction_id="retry-1")
+        self.assertFalse(ok)
+        self.assertIn("restored", message)
+        self.assertEqual(ns["economy_balances"][(1, 9)], before_balance)
+        self.assertEqual(ns["_test_inventories"], {})
+        self.assertEqual(root["1"]["items"]["rare"]["quantity"], 2)
+        self.assertEqual(root["1"]["purchase_counts"], {})
+        self.assertEqual(root["1"]["processed_interactions"], [])
+
+    def test_dashboard_and_discord_paths_are_wired_to_the_same_drop_service(self):
+        source = MODULE.read_text(encoding="utf-8")
+        dashboard = (ROOT / "dashboard.py").read_text(encoding="utf-8")
+        setup = (ROOT / "cinnamon_modules" / "server_setup.py").read_text(encoding="utf-8")
+        access = (ROOT / "cinnamon_modules" / "command_access.py").read_text(encoding="utf-8")
+        main = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('"black_market_drops.py"', main)
+        self.assertIn('name="black-market-spawn"', source)
+        self.assertIn('black_market_drop_spawn', dashboard)
+        self.assertIn('black_market_drop_config', dashboard)
+        self.assertIn('black_market_channel:', setup)
+        self.assertIn('"black_market_spawn"', access)
+        self.assertIn('black_market_enabled', dashboard)
+        self.assertIn('per_member_limit', dashboard)
+
+
+if __name__ == "__main__":
+    unittest.main()
