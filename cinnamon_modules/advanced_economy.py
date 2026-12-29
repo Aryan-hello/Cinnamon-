@@ -315,7 +315,7 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
         if (ingredient_id == output_id or ingredient_id not in ECONOMY_ITEMS
                 or not isinstance(ECONOMY_ITEMS.get(ingredient_id), dict)
                 or needed < 1 or needed > 999):
-            return False, "⚠️ This recipe references an invalid ingredient. Ask an administrator to review it."
+            return False, "⚠️ This recipe is misconfigured: it references an invalid ingredient. Ask an administrator to review it."
         validated_ingredients[str(ingredient_id)] = needed
     recipe = dict(recipe, output=output_id, ingredients=validated_ingredients,
                   name=str(recipe.get("name") or recipe_id))
