@@ -294,8 +294,10 @@ async def _bm_cleanup_guild_drop(guild, *, now=None):
         record = _bm_drop_root().get(str(guild.id))
         if not isinstance(record, dict):
             return False
-        if record.get("status") == "active" and _bm_drop_is_expired(record, now):
-            await _bm_expire_drop(guild, record, now=now)
+        if record.get("status") == "active" and (
+                not record.get("drop_id") or not record.get("message_id")
+                or _bm_drop_is_expired(record, now)):
+            await _bm_expire_drop(guild, record, now=now, reason="invalid_or_elapsed_drop")
             return True
         if record.get("status") == "active":
             try:
@@ -422,7 +424,13 @@ class BlackMarketDropView(discord.ui.View):
         listings = items if isinstance(items, dict) else record.get("items", {})
         for item_id, listing in list(listings.items())[:25]:
             item = ECONOMY_ITEMS.get(str(item_id), {})
-            label = f"{item.get('name', item_id)} · {int(listing.get('price', 0)):,}"
+            if not isinstance(item, dict) or not isinstance(listing, dict):
+                continue
+            try:
+                price = int(listing.get("price", 0))
+            except (TypeError, ValueError):
+                continue
+            label = f"{item.get('name', item_id)} · {price:,}"
             button = discord.ui.Button(
                 label=label[:80], emoji=item.get("emoji", "🐾"),
                 style=discord.ButtonStyle.primary,
