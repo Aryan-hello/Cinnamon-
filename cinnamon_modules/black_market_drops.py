@@ -459,7 +459,8 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id, interactio
         try:
             await economy_log(
                 guild_id, title="🕶️ Black Market drop purchase",
-                fields=[("User ID", str(user_id)), ("Drop ID", str(drop_id)),
+                fields=[("Actor", f"Black Market member ({int(user_id)})"),
+                        ("User ID", str(user_id)), ("Drop ID", str(drop_id)),
                         ("Item", str(item.get("name", item_id))),
                         ("Price", f"{price:,} Catnip"), ("Stock left", str(quantity - 1))],
             )
