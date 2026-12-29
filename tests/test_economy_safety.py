@@ -140,6 +140,37 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         ok, message = await craft(1, SimpleNamespace(id=7), "repair_rod", 1)
         self.assertFalse(ok)
         self.assertIn("don't know that recipe", message)
+    async def test_mystery_box_pools_reject_missing_items_and_malformed_weights(self):
+        namespace = {
+            "ADVANCED_FEATURES": {
+                "custom_box_rewards": {
+                    "1:common": {"items": ["custom_item", "missing_item"], "disabled_items": ["base_item"]}
+                }
+            },
+            "BOX_TIERS": {"common": {"items": ["base_item", "base_two"], "materials": []}},
+            "BOX_RARE_ITEM_POOL": [],
+            "ECONOMY_ITEMS": {
+                "base_item": {"name": "Base"},
+                "base_two": {"name": "Base Two"},
+                "custom_item": {"name": "Custom"},
+            },
+            "random": SimpleNamespace(choices=lambda population, weights, k: population[0]),
+        }
+        path = ROOT / "cinnamon_modules" / "advanced_economy.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        wanted = {"_box_custom_config", "_box_reward_pool", "_weighted_box_choice"}
+        nodes = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in wanted]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
+        pool = namespace["_box_reward_pool"]
+        self.assertEqual(pool(1, "common", "items"), ["base_two", "custom_item"])
+        namespace["ADVANCED_FEATURES"]["custom_box_rewards"]["1:common"] = "malformed"
+        self.assertEqual(pool(1, "common", "items"), ["base_item", "base_two"])
+        namespace["ADVANCED_FEATURES"]["custom_box_rewards"] = "malformed"
+        self.assertEqual(pool(1, "common", "items"), ["base_item", "base_two"])
+        choose = namespace["_weighted_box_choice"]
+        self.assertEqual(choose(["rare_item", "common_item"], {"rare_item": "bad"}), "common_item")
+        self.assertIsNone(choose(["rare_item"], {"rare_item": "bad"}))
+
     async def test_malformed_recipe_references_and_fractional_quantities_are_rejected(self):
         inventory = {"wood": 3}
         async def save():
