@@ -1385,15 +1385,23 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
                 ))
                 for kind in ("items", "materials", "rare_items")
             }
-            for weight_key in ("weights", "category_weights"):
-                raw_weights = pools.get(weight_key, {})
-                if isinstance(raw_weights, dict):
-                    clean[weight_key] = {
-                        str(item_id): max(1, min(1000000, int(weight)))
-                        for item_id, weight in raw_weights.items()
-                        if str(item_id) in ECONOMY_ITEMS and str(weight).lstrip("-").isdigit()
-                        and not isinstance(weight, bool) and int(weight) > 0
-                    }
+            raw_weights = pools.get("weights", {})
+            if isinstance(raw_weights, dict):
+                clean["weights"] = {
+                    str(item_id): max(1, min(1000000, int(weight)))
+                    for item_id, weight in raw_weights.items()
+                    if str(item_id) in ECONOMY_ITEMS and str(weight).lstrip("-").isdigit()
+                    and not isinstance(weight, bool) and int(weight) > 0
+                }
+            raw_category_weights = pools.get("category_weights", {})
+            if isinstance(raw_category_weights, dict):
+                clean["category_weights"] = {
+                    str(category): max(1, min(1000000, int(weight)))
+                    for category, weight in raw_category_weights.items()
+                    if str(category) in {"items", "materials", "rare_items"}
+                    and str(weight).lstrip("-").isdigit()
+                    and not isinstance(weight, bool) and int(weight) > 0
+                }
             if merge_only:
                 existing = target_custom.setdefault(key, {"items": [], "materials": [], "rare_items": []})
                 if not isinstance(existing, dict):
