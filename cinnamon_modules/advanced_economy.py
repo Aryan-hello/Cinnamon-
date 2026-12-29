@@ -732,11 +732,18 @@ class BlackMarketView(discord.ui.View):
             item = ECONOMY_ITEMS.get(item_id)
             if (not isinstance(item, dict)
                     or not item.get("black_market_enabled", item_id in BLACK_MARKET_POOL)
-                    or not isinstance(listing, dict)
-                    or int(listing.get("quantity", 0)) <= 0):
+                    or not isinstance(listing, dict)):
                 await interaction.response.send_message("🕶️ That listing is no longer available.", ephemeral=True)
                 return
-            price = int(listing.get("price", 0))
+            try:
+                price = int(listing.get("price", 0))
+                available_quantity = int(listing.get("quantity", 0))
+            except (TypeError, ValueError):
+                await interaction.response.send_message("⚠️ That listing has invalid data and cannot be purchased.", ephemeral=True)
+                return
+            if price < 1 or available_quantity < 1:
+                await interaction.response.send_message("🕶️ That listing is no longer available.", ephemeral=True)
+                return
             balance_key = (self.guild_id, self.user_id)
             balance = economy_balance(self.guild_id, self.user_id)
             if price < 1:
