@@ -4567,7 +4567,7 @@ def security_headers(response):
     if response.mimetype == "text/html":
         body = response.get_data()
         body = re.sub(
-            rb"<script(?![^>]*\\bnonce=)",
+            rb"<script(?![^>]*nonce=)",
             b'<script nonce="' + nonce.encode("ascii") + b'"',
             body,
         )
