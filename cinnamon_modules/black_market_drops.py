@@ -93,7 +93,11 @@ def _bm_item_is_enabled(item_id, item):
 
 def _bm_resolve_channel(guild, channel_id):
     """Resolve the configured channel, falling back to a public general chat."""
-    channel = guild.get_channel(int(channel_id or 0)) if channel_id else None
+    try:
+        channel_id = int(channel_id or 0)
+    except (TypeError, ValueError):
+        channel_id = 0
+    channel = guild.get_channel(channel_id) if channel_id else None
     if channel is not None:
         return channel
     system = getattr(guild, "system_channel", None)
@@ -183,8 +187,11 @@ def _bm_append_audit(guild_id, action, actor_id, result, details, timestamp):
 
 
 async def _bm_delete_message(guild, drop):
-    channel_id = int(drop.get("channel_id", 0) or 0)
-    message_id = int(drop.get("message_id", 0) or 0)
+    try:
+        channel_id = int(drop.get("channel_id", 0) or 0)
+        message_id = int(drop.get("message_id", 0) or 0)
+    except (TypeError, ValueError):
+        return True  # Malformed identifiers cannot refer to a fetchable Discord message.
     channel = guild.get_channel(channel_id) if channel_id else None
     if channel is None and channel_id:
         try:
@@ -291,8 +298,14 @@ async def _bm_cleanup_guild_drop(guild, *, now=None):
             await _bm_expire_drop(guild, record, now=now)
             return True
         if record.get("status") == "active":
-            channel_id = int(record.get("channel_id", 0) or 0)
-            if channel_id and guild.get_channel(channel_id) is None:
+            try:
+                channel_id = int(record.get("channel_id", 0) or 0)
+            except (TypeError, ValueError):
+                channel_id = 0
+            if not channel_id:
+                await _bm_expire_drop(guild, record, now=now, reason="invalid_channel_id")
+                return True
+            if guild.get_channel(channel_id) is None:
                 try:
                     await guild.fetch_channel(channel_id)
                 except discord.NotFound:
@@ -305,7 +318,11 @@ async def _bm_cleanup_guild_drop(guild, *, now=None):
             await _bm_expire_drop(guild, record, now=now, reason="retry_cleanup")
             return True
         if record.get("status") == "active" and record.get("message_id"):
-            message_id = int(record["message_id"])
+            try:
+                message_id = int(record["message_id"])
+            except (TypeError, ValueError):
+                await _bm_expire_drop(guild, record, now=now, reason="invalid_message_id")
+                return True
             if message_id not in _BM_REGISTERED_MESSAGES:
                 try:
                     bot.add_view(BlackMarketDropView(guild.id, str(record["drop_id"])),
@@ -348,6 +365,8 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id, interactio
         balance_key = (int(guild_id), int(user_id))
         old_balance = economy_balances.get(balance_key)
         inventory = economy_inventory_for(guild_id, user_id)
+        if not isinstance(inventory, dict):
+            return False, "Your inventory is unavailable right now. Please try again later."
         old_inventory = _bm_copy.deepcopy(inventory)
         old_listing = _bm_copy.deepcopy(listing)
         old_counts = _bm_copy.deepcopy(record.get("purchase_counts", {}))
@@ -450,7 +469,10 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
     lock = _BM_DROP_LOCKS.setdefault(gid, _bm_asyncio.Lock())
     async with lock:
         cfg = _bm_config_root().get(str(gid), {})
-        channel_id = int(cfg.get("channel_id", 0) or 0) if isinstance(cfg, dict) else 0
+        try:
+            channel_id = int(cfg.get("channel_id", 0) or 0) if isinstance(cfg, dict) else 0
+        except (TypeError, ValueError):
+            channel_id = 0
         channel = _bm_resolve_channel(guild, channel_id)
         if channel is None:
             await _bm_record_spawn_failure(
@@ -572,7 +594,11 @@ async def _bm_open_current_drop(interaction):
     if _bm_drop_is_expired(record):
         await _bm_cleanup_guild_drop(interaction.guild)
         return await cinnamon_send(interaction, "This Black Market drop has expired.", ephemeral=True)
-    channel = interaction.guild.get_channel(int(record.get("channel_id", 0) or 0))
+    try:
+        channel_id = int(record.get("channel_id", 0) or 0)
+    except (TypeError, ValueError):
+        channel_id = 0
+    channel = interaction.guild.get_channel(channel_id) if channel_id else None
     if channel is None:
         await _bm_expire_drop(interaction.guild, record, reason="channel_deleted")
         return await cinnamon_send(interaction, "This Black Market drop has expired because its channel is unavailable.", ephemeral=True)
@@ -590,7 +616,11 @@ async def _bm_prefix_open_current_drop(ctx):
     if record.get("status") != "active" or _bm_drop_is_expired(record):
         await _bm_cleanup_guild_drop(ctx.guild)
         return await ctx.reply("This Black Market drop has expired.", mention_author=False)
-    channel = ctx.guild.get_channel(int(record.get("channel_id", 0) or 0))
+    try:
+        channel_id = int(record.get("channel_id", 0) or 0)
+    except (TypeError, ValueError):
+        channel_id = 0
+    channel = ctx.guild.get_channel(channel_id) if channel_id else None
     if channel is None:
         await _bm_expire_drop(ctx.guild, record, reason="channel_deleted")
         return await ctx.reply("This Black Market drop has expired because its channel is unavailable.", mention_author=False)
@@ -617,7 +647,10 @@ async def _bm_drop_scheduler():
         try:
             await _bm_cleanup_guild_drop(guild)
             cfg = _bm_config_root().get(str(guild.id), {})
-            channel_id = int(cfg.get("channel_id", 0) or 0) if isinstance(cfg, dict) else 0
+            try:
+                channel_id = int(cfg.get("channel_id", 0) or 0) if isinstance(cfg, dict) else 0
+            except (TypeError, ValueError):
+                channel_id = 0
             if not channel_id:
                 continue
             active = _bm_drop_root().get(str(guild.id))
