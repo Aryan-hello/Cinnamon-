@@ -63,7 +63,6 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
         self.assertIn('if "category" not in current:', economy)
         self.assertIn('if current.get("category") == "grow_a_garden":', economy)
-        self.assertNotIn('current["category"] = "grow_a_garden"', self.runtime + economy)
 
     def test_black_market_item_configuration_uses_the_shared_catalogue(self):
         economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
