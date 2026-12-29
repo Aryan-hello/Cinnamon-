@@ -156,6 +156,13 @@ BLACK_MARKET_POOL = [
     "moon_fish_scale", "golden_thread", "star_dust", "golden_fish",
     "fish_biscuits", "cosmic_churu", "catnip_crown", "royal_tuna", "honey_fish_treat", "tuna_stew", "pawberry_cake", "golden_bell_collar", "starlight_hat", "dream_wings", "moon_jelly",
 ]
+# The shared catalogue is the source of truth. This one-time defaulting keeps
+# the historic Black Market pool visible for legacy items without creating a
+# second item catalogue; an explicit False always respects an admin's choice.
+for _black_market_default_id in BLACK_MARKET_POOL:
+    _black_market_default_item = ECONOMY_ITEMS.get(_black_market_default_id)
+    if isinstance(_black_market_default_item, dict):
+        _black_market_default_item.setdefault("black_market_enabled", True)
 
 MYSTERY_REWARDS = [
     (29, "catnip_small"),
@@ -287,7 +294,30 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
     recipe = CRAFTING_RECIPES.get(recipe_id)
     if not recipe:
         return False, "❌ I don't know that recipe. Use /craft to see the recipes."
-    quantity = max(1, min(int(quantity), 25))
+    if not isinstance(recipe, dict):
+        return False, "⚠️ This recipe is misconfigured. Ask an administrator to review it."
+    output_id = str(recipe.get("output", "")).strip()
+    ingredients = recipe.get("ingredients")
+    if (output_id not in ECONOMY_ITEMS or not isinstance(ECONOMY_ITEMS.get(output_id), dict)
+            or not isinstance(ingredients, dict) or not ingredients or len(ingredients) > 20):
+        return False, "⚠️ This recipe is misconfigured. Ask an administrator to review it."
+    validated_ingredients = {}
+    for ingredient_id, raw_quantity in ingredients.items():
+        try:
+            needed = int(raw_quantity)
+        except (TypeError, ValueError):
+            return False, "⚠️ This recipe has an invalid ingredient quantity. Ask an administrator to review it."
+        if (ingredient_id == output_id or ingredient_id not in ECONOMY_ITEMS
+                or not isinstance(ECONOMY_ITEMS.get(ingredient_id), dict)
+                or isinstance(raw_quantity, bool) or needed < 1 or needed > 999):
+            return False, "⚠️ This recipe references an invalid ingredient. Ask an administrator to review it."
+        validated_ingredients[str(ingredient_id)] = needed
+    recipe = dict(recipe, output=output_id, ingredients=validated_ingredients,
+                  name=str(recipe.get("name") or recipe_id))
+    try:
+        quantity = max(1, min(int(quantity), 25))
+    except (TypeError, ValueError):
+        return False, "❌ Craft quantity must be a whole number from 1 to 25."
     lock = _CINNAMON_SHOP_LOCKS.setdefault((int(guild_id), int(user.id)), asyncio.Lock())
     async with lock:
         inv = economy_inventory_for(guild_id, user.id)
@@ -638,13 +668,27 @@ def _market(guild_id):
     state = ADVANCED_FEATURES.setdefault("black_market", {})
     current = state.get(str(guild_id))
     if isinstance(current, dict) and current.get("date") == date and isinstance(current.get("stock"), dict):
+        # Remove entries whose shared catalogue item was deleted or opted out
+        # after today's rotation was generated.
+        current["stock"] = {
+            str(item_id): listing for item_id, listing in current["stock"].items()
+            if isinstance(ECONOMY_ITEMS.get(str(item_id)), dict)
+            and ECONOMY_ITEMS[str(item_id)].get("black_market_enabled", str(item_id) in BLACK_MARKET_POOL)
+            and isinstance(listing, dict)
+        }
         return current
     rng = random.Random(f"cinnamon-market:{guild_id}:{date}")
-    pool = list(BLACK_MARKET_POOL); rng.shuffle(pool)
+    pool = [
+        str(item_id) for item_id, item in ECONOMY_ITEMS.items()
+        if isinstance(item, dict)
+        and item.get("black_market_enabled", str(item_id) in BLACK_MARKET_POOL)
+    ]
+    rng.shuffle(pool)
     selected = pool[:7]
     stock = {}
     for item_id in selected:
-        base = max(100, int(ECONOMY_ITEMS[item_id].get("price", 1000)))
+        item = ECONOMY_ITEMS[item_id]
+        base = max(100, int(item.get("price", 1000)))
         multiplier = rng.choice([0.65, 0.8, 0.9, 1.1, 1.25, 1.5])
         stock[item_id] = {"quantity": rng.randint(1, 6), "price": max(100, int(base * multiplier))}
     current = {"date": date, "stock": stock}
@@ -673,24 +717,77 @@ class BlackMarketView(discord.ui.View):
         return True
 
     async def _buy(self, interaction):
-        if not await self._guard(interaction): return
-        item_id = interaction.data["values"][0]
-        market = _market(self.guild_id); listing = market["stock"].get(item_id)
-        if not listing or int(listing.get("quantity", 0)) <= 0:
-            await interaction.response.send_message("🕶️ That listing has sold out.", ephemeral=True); return
-        price = int(listing["price"]); balance = economy_balance(self.guild_id, self.user_id)
-        if balance < price:
-            await interaction.response.send_message(f"🕶️ You need **{price:,} Catnip**, but you only have **{balance:,}**.", ephemeral=True); return
-        item = ECONOMY_ITEMS[item_id]; inv = economy_inventory_for(self.guild_id, self.user_id)
-        limit = int(item.get("max_per_person", 0))
-        if limit and int(inv.get(item_id, 0)) + 1 > limit:
-            await interaction.response.send_message(f"🕶️ You can only own **{limit}× {item['name']}**.", ephemeral=True); return
-        economy_balances[(self.guild_id, self.user_id)] = balance - price
-        inv[item_id] = int(inv.get(item_id, 0)) + 1
-        listing["quantity"] = int(listing["quantity"]) - 1
-        key = _af_key(self.guild_id, self.user_id); ADVANCED_FEATURES["black_market_purchases"][key] = int(ADVANCED_FEATURES["black_market_purchases"].get(key, 0)) + 1
-        await bd_save_data(); await economy_log(self.guild_id, title="🕶️ Black Market purchase", fields=[("User", f"{interaction.user} ({self.user_id})"), ("Item", item["name"]), ("Price", f"{price:,} Catnip"), ("Stock left", str(listing["quantity"]))])
-        await interaction.response.send_message(f"🕶️ Bought **1× {item['emoji']} {item['name']}** for **{price:,} Catnip**. Cinnamon saw nothing.", ephemeral=True)
+        if not await self._guard(interaction):
+            return
+        item_id = str((interaction.data.get("values") or [""])[0])
+        lock = _CINNAMON_SHOP_LOCKS.setdefault((int(self.guild_id), int(self.user_id)), asyncio.Lock())
+        async with lock:
+            market = _market(self.guild_id)
+            listing = market["stock"].get(item_id)
+            item = ECONOMY_ITEMS.get(item_id)
+            if (not isinstance(item, dict)
+                    or not item.get("black_market_enabled", item_id in BLACK_MARKET_POOL)
+                    or not isinstance(listing, dict)
+                    or int(listing.get("quantity", 0)) <= 0):
+                await interaction.response.send_message("🕶️ That listing is no longer available.", ephemeral=True)
+                return
+            price = int(listing.get("price", 0))
+            balance_key = (self.guild_id, self.user_id)
+            balance = economy_balance(self.guild_id, self.user_id)
+            if price < 1:
+                await interaction.response.send_message("🕶️ That listing has an invalid price. Please contact an administrator.", ephemeral=True)
+                return
+            if balance < price:
+                await interaction.response.send_message(f"🕶️ You need **{price:,} Catnip**, but you only have **{balance:,}**.", ephemeral=True)
+                return
+            inv = economy_inventory_for(self.guild_id, self.user_id)
+            limit = int(item.get("max_per_person", 0))
+            if limit and int(inv.get(item_id, 0)) + 1 > limit:
+                await interaction.response.send_message(f"🕶️ You can only own **{limit}× {item['name']}**.", ephemeral=True)
+                return
+
+            old_balance = economy_balances.get(balance_key)
+            old_inventory = dict(inv)
+            old_stock = int(listing.get("quantity", 0))
+            purchase_key = _af_key(self.guild_id, self.user_id)
+            purchases = ADVANCED_FEATURES.setdefault("black_market_purchases", {})
+            old_purchase_count = purchases.get(purchase_key)
+            economy_balances[balance_key] = balance - price
+            inv[item_id] = int(inv.get(item_id, 0)) + 1
+            listing["quantity"] = old_stock - 1
+            purchases[purchase_key] = int(old_purchase_count or 0) + 1
+            try:
+                saved = await bd_save_data()
+                if not saved:
+                    raise RuntimeError("Black Market purchase save was not confirmed.")
+            except Exception:
+                if old_balance is None:
+                    economy_balances.pop(balance_key, None)
+                else:
+                    economy_balances[balance_key] = old_balance
+                inv.clear()
+                inv.update(old_inventory)
+                listing["quantity"] = old_stock
+                if old_purchase_count is None:
+                    purchases.pop(purchase_key, None)
+                else:
+                    purchases[purchase_key] = old_purchase_count
+                log.exception("Black Market purchase rolled back after storage failure")
+                await interaction.response.send_message(
+                    "⚠️ Cinnamon couldn't save that purchase. Your Catnip, inventory and market stock were restored.",
+                    ephemeral=True,
+                )
+                return
+
+        await economy_log(self.guild_id, title="🕶️ Black Market purchase", fields=[
+            ("User", f"{interaction.user} ({self.user_id})"), ("Item", item["name"]),
+            ("Price", f"{price:,} Catnip"), ("Stock left", str(listing["quantity"])),
+            ("Result", "success"),
+        ])
+        await interaction.response.send_message(
+            f"🕶️ Bought **1× {item['emoji']} {item['name']}** for **{price:,} Catnip**. Cinnamon saw nothing.",
+            ephemeral=True,
+        )
 
     async def _close(self, interaction):
         if not await self._guard(interaction): return
