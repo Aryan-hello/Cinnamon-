@@ -142,16 +142,21 @@ def _bm_make_drop_items(guild_id, drop_id):
     return stock
 
 
-async def _bm_emit_log(guild_id, title, description, actor_id=None, result="success"):
+async def _bm_emit_log(guild_id, title, description, actor_id=None, result="success", fields=None):
     writer = globals().get("send_log")
     if not callable(writer):
         return
     try:
+        audit_fields = [
+            ("Actor", f"Black Market staff ({int(actor_id)})" if actor_id else "Automatic scheduler"),
+            ("Result", str(result)),
+        ]
+        audit_fields.extend(list(fields or [])[:12])
         await writer(
             int(guild_id),
             title=title,
             description=str(description)[:900],
-            fields=[("Actor ID", str(actor_id or "Automatic")), ("Result", str(result))],
+            fields=audit_fields,
             category="shop_items",
         )
     except Exception:
@@ -248,6 +253,10 @@ async def _bm_expire_drop(guild, drop, *, now=None, reason="expired"):
         guild.id, "🕶️ Black Market drop expired",
         f"drop_id={drop.get('drop_id')}; reason={reason}; message_deleted={deleted}; durable_save={bool(saved)}",
         result="success" if saved and deleted else "failure",
+        fields=[("Drop ID", str(drop.get("drop_id", ""))),
+                ("Channel ID", int(drop.get("channel_id", 0) or 0)),
+                ("Message ID", int(drop.get("message_id", 0) or 0)),
+                ("Expiry reason", str(reason)[:80]), ("Message deleted", bool(deleted))],
     )
     return bool(deleted and saved)
 
@@ -480,6 +489,9 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
             gid, "🕶️ Black Market drop spawned",
             f"drop_id={drop_id}; channel_id={channel.id}; message_id={message.id}; source={source}; expires_at={record['expires_at']}",
             actor_id, "success",
+            fields=[("Drop ID", drop_id), ("Channel ID", int(channel.id)),
+                    ("Message ID", int(message.id)), ("Spawn source", str(source)),
+                    ("Expires At", float(record["expires_at"]))],
         )
         return True, f"Black Market drop posted in {channel.mention} for 20 minutes."
 
