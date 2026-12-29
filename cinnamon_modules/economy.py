@@ -1788,21 +1788,38 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(item_id="Item ID to remove", remove_from_inventories="Whether all copies should also be removed from member inventories")
 async def economy_remove_item_shop_cmd(interaction: discord.Interaction, item_id: str, remove_from_inventories: bool = False):
+    import copy as _shop_copy
+
     guild_id = interaction.guild.id
     item_id = item_id.lower().strip()
     item = ECONOMY_ITEMS.get(item_id)
     if item is None:
         await cinnamon_send(interaction, "❌ That shop item doesn't exist.", ephemeral=True)
         return
+    before_item = _shop_copy.deepcopy(item)
+    before_inventory = _shop_copy.deepcopy(economy_inventory) if remove_from_inventories else None
     removed_inventory = 0
     if remove_from_inventories:
         for (gid, uid), inv in economy_inventory.items():
             if gid == guild_id and item_id in inv:
                 removed_inventory += int(inv.pop(item_id, 0))
     ECONOMY_ITEMS.pop(item_id, None)
-    await bd_save_data()
-    await economy_log(guild_id, title="🗑️ Shop item removed", fields=[("Action","Removed"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",item.get("name",item_id)),("Price",str(int(item.get("price",1)))),("Emoji",item.get("emoji","🐾")),("Description",item.get("description","")[:300]),("Per-person limit",str(int(item.get("max_per_person",0)))),("Inventory copies removed",str(removed_inventory)),("Removed from inventories",str(bool(remove_from_inventories)).lower())])
-    await cinnamon_send(interaction, f"🗑️ Removed **{item['name']}** from the shop. " + (f"Also removed **{removed_inventory}** copies from inventories." if remove_from_inventories else "Existing inventory copies were kept."), ephemeral=True)
+    def rollback_shop_remove():
+        ECONOMY_ITEMS[item_id] = before_item
+        if before_inventory is not None:
+            economy_inventory.clear()
+            economy_inventory.update(before_inventory)
+    try:
+        await _economy_shop_catalog_commit(
+            guild_id, interaction.user, "Item removed",
+            f"{item_id}: removed {before_item.get('name', item_id)}; last price={int(before_item.get('price', 1))} Catnip; inventory_copies_removed={removed_inventory}; remove_from_inventories={bool(remove_from_inventories)}.",
+            rollback_shop_remove,
+        )
+    except Exception:
+        log.exception("Could not persist shop item removal %s", item_id)
+        return await cinnamon_send(interaction, "The item was not removed because the catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
+    await economy_log(guild_id, title="🗑️ Shop item removed", fields=[("Action","Removed"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",before_item.get("name",item_id)),("Last price",f"{int(before_item.get('price',1))} Catnip"),("Emoji",before_item.get("emoji","🐾")),("Description",before_item.get("description","")[:300]),("Per-person limit",str(int(before_item.get("max_per_person",0)))),("Inventory copies removed",str(removed_inventory)),("Removed from inventories",str(bool(remove_from_inventories)).lower())])
+    await cinnamon_send(interaction, f"🗑️ Removed **{before_item.get('name', item_id)}** from the shop. " + (f"Also removed **{removed_inventory}** copies from inventories." if remove_from_inventories else "Existing inventory copies were kept."), ephemeral=True)
 
 
 @economy_group.command(name="add-role-income", description="Admin: give a role a recurring Catnip income")
