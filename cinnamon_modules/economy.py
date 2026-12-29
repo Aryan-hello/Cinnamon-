@@ -1409,9 +1409,16 @@ async def economy_restore_from_snapshot(guild: discord.Guild, limit: int = 5000,
         current = ECONOMY_ITEMS.setdefault(gag_id, dict(gag_item))
         if isinstance(current, dict):
             for field, value in gag_item.items():
-                current.setdefault(field, value)
-            current["category"] = "grow_a_garden"
-            current.setdefault("service_type", "grow_a_garden")
+                if field not in {"category", "service_type"}:
+                    current.setdefault(field, value)
+            # Explicit General/custom categories are administrator choices;
+            # only snapshots missing category metadata receive the legacy tag.
+            if "category" not in current:
+                current["category"] = "grow_a_garden"
+            if current.get("category") == "grow_a_garden":
+                current.setdefault("service_type", "grow_a_garden")
+            elif current.get("service_type") == "grow_a_garden":
+                current.pop("service_type", None)
 
     snapshot_quests = latest.get("quests")
     if isinstance(snapshot_quests, dict):
