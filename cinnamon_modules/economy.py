@@ -1656,11 +1656,12 @@ async def economy_item_remove_cmd(interaction: discord.Interaction, member: disc
     await cinnamon_send(interaction, f"✅ Removed **{removed}× {data['emoji']} {data['name']}** from {member.mention}.", ephemeral=True)
 
 
-async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollback):
-    """Persist a catalogue mutation and its audit event as one recoverable snapshot."""
+async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollback, metadata=None):
+    """Persist structured shop audit metadata or roll the catalogue back."""
     import copy as _shop_copy
     import datetime as _shop_datetime
 
+    metadata = dict(metadata or {})
     advanced = globals().get("advanced_features_data")
     if not isinstance(advanced, dict):
         rollback()
@@ -1671,12 +1672,33 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
     previous = _shop_copy.deepcopy(root.get(key, []))
     rows = root.setdefault(key, [])
     actor_id = int(getattr(actor, "id", 0) or 0)
+
+    async def emit(result, note):
+        writer = globals().get("send_log")
+        if callable(writer):
+            try:
+                fields = [("Guild", str(guild_id)), ("Actor", f"{actor} ({actor_id})"),
+                          ("Result", str(result)), ("Audit storage", str(note))]
+                for field in ("old_price", "new_price", "last_known_price"):
+                    if metadata.get(field) is not None:
+                        fields.append((field.replace("_", " ").title(), f"{int(metadata[field])} Catnip"))
+                await writer(guild_id, title="🧰 Shop & Items • " + str(action)[:160],
+                             description=str(details)[:900], fields=fields, category="shop_items")
+            except Exception:
+                log.exception("Shop audit delivery failed for guild %s", guild_id)
+
+    if not (globals().get("BD_UPSTASH_URL") and globals().get("BD_UPSTASH_TOKEN")):
+        rollback()
+        await emit("failure", "Upstash credentials unavailable")
+        raise RuntimeError("Shop changes require configured Upstash storage.")
+    timestamp = _shop_datetime.datetime.now(_shop_datetime.timezone.utc).isoformat()
     rows.append({
-        "at": _shop_datetime.datetime.now(_shop_datetime.timezone.utc).isoformat(),
-        "actor": str(actor)[:100],
-        "actor_id": actor_id,
-        "action": str(action)[:80],
+        "guild_id": int(guild_id), "timestamp": timestamp, "at": timestamp,
+        "actor": str(actor)[:100], "actor_id": actor_id,
+        "action": str(action)[:80], "result": "success",
         "details": str(details)[:1200],
+        **{field: metadata.get(field) for field in ("old_price", "new_price", "last_known_price")
+           if metadata.get(field) is not None},
     })
     del rows[:-500]
     try:
@@ -1689,27 +1711,30 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
             root[key] = previous
         else:
             root.pop(key, None)
+        await emit("failure", "Upstash snapshot save failed")
         raise
+    await emit("success", "Upstash snapshot committed")
     return True
 
 
 @economy_group.command(name="add-item-shop", description="Admin: add an item to the Catnip shop")
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(item_id="Unique shop ID", name="Item name", price="Price in Catnip", description="Optional item description", per_person_limit="Optional maximum quantity one member can own", emoji="Optional emoji")
-async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: str, name: str, price: app_commands.Range[int, 1, 10000000], description: str | None = None, per_person_limit: int | None = None, emoji: str = "🐾"):
+@app_commands.describe(item_id="Unique shop ID", name="Item name", price="Price in Catnip", description="Optional item description", per_person_limit="Optional normal inventory ownership cap", emoji="Optional emoji", black_market_enabled="Include this item in public Black Market drops", per_member_limit="Maximum purchases per member per drop; 0 means unlimited")
+async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: str, name: str, price: app_commands.Range[int, 1, 10000000], description: str | None = None, per_person_limit: int | None = None, emoji: str = "🐾", black_market_enabled: bool = False, per_member_limit: app_commands.Range[int, 0, 999999] = 0):
     item_id = re.sub(r"[^a-z0-9_-]", "", item_id.lower())[:32]
     if not item_id or item_id in ECONOMY_ITEMS:
         await cinnamon_send(interaction, "❌ That item ID is invalid or already exists.", ephemeral=True)
         return
-    ECONOMY_ITEMS[item_id] = {"name": name[:80], "price": int(price), "emoji": emoji[:8] or "🐾", "description": (description or "No description provided.")[:300], "max_per_person": int(per_person_limit or 0)}
+    ECONOMY_ITEMS[item_id] = {"name": name[:80], "price": int(price), "emoji": emoji[:8] or "🐾", "description": (description or "No description provided.")[:300], "max_per_person": int(per_person_limit or 0), "black_market_enabled": bool(black_market_enabled), "per_member_limit": int(per_member_limit)}
     def rollback_shop_add():
         ECONOMY_ITEMS.pop(item_id, None)
     try:
         await _economy_shop_catalog_commit(
             interaction.guild.id, interaction.user, "Item created",
-            f"{item_id}: {name[:80]}; initial price={int(price)} Catnip; shop_enabled=true.",
+            f"{item_id}: {name[:80]}; initial price={int(price)} Catnip; shop_enabled=true; black_market_enabled={bool(black_market_enabled)}; per_member_limit={int(per_member_limit)}.",
             rollback_shop_add,
+            metadata={"new_price": int(price)},
         )
     except Exception:
         log.exception("Could not persist new shop item %s", item_id)
@@ -1737,8 +1762,8 @@ async def autocomplete_shop_item_ids(interaction: discord.Interaction, current: 
 @app_commands.autocomplete(item_id=autocomplete_shop_item_ids)
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(item_id="Item ID to edit", name="New name", price="New price", description="New description", per_person_limit="New per-person limit; 0 means unlimited", emoji="New emoji")
-async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: str, name: str | None = None, price: int | None = None, description: str | None = None, per_person_limit: int | None = None, emoji: str | None = None):
+@app_commands.describe(item_id="Item ID to edit", name="New name", price="New price", description="New description", per_person_limit="New normal ownership limit", emoji="New emoji", black_market_enabled="Include in public Black Market drops", per_member_limit="Maximum purchases per member per drop; 0 means unlimited")
+async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: str, name: str | None = None, price: int | None = None, description: str | None = None, per_person_limit: int | None = None, emoji: str | None = None, black_market_enabled: bool | None = None, per_member_limit: app_commands.Range[int, 0, 999999] | None = None):
     import copy as _shop_copy
 
     item_id = item_id.lower().strip()
@@ -1746,7 +1771,7 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     if item is None:
         await cinnamon_send(interaction, "❌ That shop item doesn't exist.", ephemeral=True)
         return
-    if all(x is None for x in (name, price, description, per_person_limit, emoji)):
+    if all(x is None for x in (name, price, description, per_person_limit, emoji, black_market_enabled, per_member_limit)):
         await cinnamon_send(interaction, "❌ Choose at least one property to edit.", ephemeral=True)
         return
     if price is not None and not 1 <= price <= 10000000:
@@ -1758,10 +1783,12 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     if description is not None: item["description"] = description[:300]
     if per_person_limit is not None: item["max_per_person"] = int(per_person_limit)
     if emoji is not None: item["emoji"] = emoji[:8] or "🐾"
+    if black_market_enabled is not None: item["black_market_enabled"] = bool(black_market_enabled)
+    if per_member_limit is not None: item["per_member_limit"] = int(per_member_limit)
     new_price = int(item.get("price", 0) or 0)
     price_detail = f"price changed: {old_price} → {new_price} Catnip" if old_price != new_price else f"price unchanged: {new_price} Catnip"
     changed = []
-    for field in ("name", "description", "max_per_person", "emoji"):
+    for field in ("name", "description", "max_per_person", "emoji", "black_market_enabled", "per_member_limit"):
         if before.get(field) != item.get(field):
             changed.append(field)
     if old_price != new_price:
@@ -1774,6 +1801,7 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
             interaction.guild.id, interaction.user, "Item edited",
             f"{item_id}: {price_detail}; changed_fields={', '.join(changed) or 'none'}.",
             rollback_shop_edit,
+            metadata={"old_price": old_price, "new_price": new_price},
         )
     except Exception:
         log.exception("Could not persist shop item edit %s", item_id)
@@ -1814,6 +1842,7 @@ async def economy_remove_item_shop_cmd(interaction: discord.Interaction, item_id
             guild_id, interaction.user, "Item removed",
             f"{item_id}: removed {before_item.get('name', item_id)}; last price={int(before_item.get('price', 1))} Catnip; inventory_copies_removed={removed_inventory}; remove_from_inventories={bool(remove_from_inventories)}.",
             rollback_shop_remove,
+            metadata={"last_known_price": int(before_item.get("price", 1) or 0)},
         )
     except Exception:
         log.exception("Could not persist shop item removal %s", item_id)
