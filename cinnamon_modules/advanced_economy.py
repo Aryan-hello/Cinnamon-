@@ -285,14 +285,38 @@ def _craft_embed(guild_id, user, recipe_id, quantity=1):
 
 async def craft_item(guild_id, user, recipe_id, quantity=1):
     recipe = CRAFTING_RECIPES.get(recipe_id)
-    if not recipe:
+    if not isinstance(recipe, dict):
         return False, "❌ I don't know that recipe. Use /craft to see the recipes."
-    quantity = max(1, min(int(quantity), 25))
+    raw_ingredients = recipe.get("ingredients")
+    output_id = str(recipe.get("output", "")).strip()
+    if (not isinstance(raw_ingredients, dict) or not raw_ingredients or len(raw_ingredients) > 20
+            or output_id not in ECONOMY_ITEMS or not isinstance(ECONOMY_ITEMS.get(output_id), dict)):
+        return False, "⚠️ This recipe is misconfigured. Ask an administrator to review its ingredients and output."
+    ingredients = {}
+    for raw_id, raw_needed in raw_ingredients.items():
+        ingredient_id = str(raw_id).strip()
+        if (not ingredient_id or ingredient_id == output_id
+                or ingredient_id not in ECONOMY_ITEMS
+                or not isinstance(ECONOMY_ITEMS.get(ingredient_id), dict)
+                or isinstance(raw_needed, bool)
+                or not (isinstance(raw_needed, int)
+                        or (isinstance(raw_needed, str) and raw_needed.strip().isdigit()))):
+            return False, "⚠️ This recipe is misconfigured: it references an invalid ingredient or quantity."
+        needed = int(raw_needed)
+        if not 1 <= needed <= 999:
+            return False, "⚠️ This recipe is misconfigured: ingredient quantities must be 1–999."
+        ingredients[ingredient_id] = needed
+    try:
+        if isinstance(quantity, bool):
+            raise ValueError
+        quantity = max(1, min(int(quantity), 25))
+    except (TypeError, ValueError):
+        return False, "❌ Craft quantity must be a whole number from 1 to 25."
     lock = _CINNAMON_SHOP_LOCKS.setdefault((int(guild_id), int(user.id)), asyncio.Lock())
     async with lock:
         inv = economy_inventory_for(guild_id, user.id)
         missing = []
-        for item_id, needed in recipe["ingredients"].items():
+        for item_id, needed in ingredients.items():
             have = int(inv.get(item_id, 0))
             total = needed * quantity
             if have < total:
@@ -300,9 +324,9 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
                 missing.append(f"{item['emoji']} {item['name']}: need **{total}**, have **{have}**")
         if missing:
             return False, "❌ Not enough ingredients:\n" + "\n".join(missing)
-        output = ECONOMY_ITEMS[recipe["output"]]
+        output = ECONOMY_ITEMS[output_id]
         max_owned = int(output.get("max_per_person", 0))
-        if max_owned and int(inv.get(recipe["output"], 0)) + quantity > max_owned:
+        if max_owned and int(inv.get(output_id, 0)) + quantity > max_owned:
             return False, f"❌ You can own at most **{max_owned}× {output['name']}**."
         before_inventory = dict(inv)
         crafted_counts = ADVANCED_FEATURES.setdefault("crafted_counts", {})
@@ -313,7 +337,7 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
         preserved_all = (pet.get("ability") == "unbreakable_core"
                          and random.random() < float(pet.get("value", 0.0)))
         if not preserved_all:
-            for item_id, needed in recipe["ingredients"].items():
+            for item_id, needed in ingredients.items():
                 inv[item_id] = int(inv.get(item_id, 0)) - needed * quantity
                 if inv[item_id] <= 0:
                     inv.pop(item_id, None)
@@ -321,11 +345,11 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
         pet_fn = globals().get("_collectible_pet_ability")
         pet = pet_fn(guild_id, user.id) if callable(pet_fn) else {}
         if pet.get("ability") == "ingredient_refund" and random.random() < float(pet.get("value", 0.0)):
-            consumed = [item_id for item_id, needed in recipe["ingredients"].items() if int(needed) * quantity > 0]
+            consumed = [item_id for item_id, needed in ingredients.items() if int(needed) * quantity > 0]
             if consumed:
                 refunded_ingredient = random.choice(consumed)
                 inv[refunded_ingredient] = int(inv.get(refunded_ingredient, 0)) + 1
-        inv[recipe["output"]] = int(inv.get(recipe["output"], 0)) + quantity
+        inv[output_id] = int(inv.get(output_id, 0)) + quantity
         crafted_counts[key] = before_count + quantity
         try:
             saved = await bd_save_data()
