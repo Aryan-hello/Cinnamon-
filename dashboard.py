@@ -1134,18 +1134,27 @@ async def _dashboard_is_admin(guild, uid):
         return False
 
 
-def _get_access(sid, guilds, guild_id):
+async def _dashboard_can_use_slot(guild, uid, slot):
+    try:
+        member = await guild.fetch_member(int(uid))
+        checker = _state().get("cinnamon_command_access_decision")
+        return bool(callable(checker) and checker(member, slot) is True)
+    except Exception:
+        return False
+
+
+def _get_access(sid, guilds, guild_id, required_slot=None):
     guild_item = next((g for g in guilds if str(g.get("id")) == str(guild_id)), None)
     guild = _bot.get_guild(int(guild_id)) if _bot and str(guild_id).isdigit() else None
     if not guild_item or not guild or str(guild.id) not in {str(g.get("id")) for g in guilds}:
         abort(404)
     perms = int(guild_item.get("permissions", "0"))
     oauth_allowed = bool(guild_item.get("owner") or (perms & 0x8))
-    if not oauth_allowed:
-        abort(403)
     uid = int(_tokens[sid]["user"]["id"])
-    if not _run_bot(_dashboard_is_admin(guild, uid)):
-        abort(403)
+    is_admin = oauth_allowed and _run_bot(_dashboard_is_admin(guild, uid))
+    if not is_admin:
+        if not required_slot or not _run_bot(_dashboard_can_use_slot(guild, uid, required_slot)):
+            abort(403)
     return guild, guild_item
 
 
@@ -1155,7 +1164,19 @@ def _dashboard_context():
         return None
     guilds = _discord_get(sid, "/users/@me/guilds")
     bot_ids = {str(g.id) for g in (_bot.guilds if _bot else [])}
-    eligible = [g for g in guilds if str(g.get("id")) in bot_ids and (g.get("owner") or (int(g.get("permissions", "0")) & 0x8))]
+    uid = int(_tokens[sid]["user"]["id"])
+    eligible = []
+    for item in guilds:
+        gid = str(item.get("id"))
+        if gid not in bot_ids:
+            continue
+        oauth_admin = bool(item.get("owner") or (int(item.get("permissions", "0")) & 0x8))
+        if oauth_admin:
+            eligible.append(item)
+            continue
+        guild = _bot.get_guild(int(gid))
+        if guild and _run_bot(_dashboard_can_use_slot(guild, uid, "black_market_spawn")):
+            eligible.append(item)
     return sid, guilds, eligible
 
 
@@ -2859,9 +2880,9 @@ def dashboard_home():
         body="<section class='hero'><div><h1>No manageable server found</h1><p>Add Cinnamon to a server where you are the owner or have Administrator permission, then reload.</p></div><img class='heroimg' src='/assets/cinnamon_mascot.svg' alt='Cinnamon'></section>"
         return _page("<main class='main'>"+_header()+body+"</main>")
     guild_id=request.args.get("guild_id") or eligible[0]["id"]
-    guild,guild_item=_get_access(sid,guilds,guild_id)
     tab=request.args.get("tab","overview"); allowed={"overview","mind","adventure","automation","moderation","engagement","achievements","quests","friendship","companions","economy","shop_items","giveaways","tickets","roles_setup","hangry","community","message_studio","analytics","activity_logs","system"}
     if tab not in allowed: tab="overview"
+    guild,guild_item=_get_access(sid,guilds,guild_id,required_slot="black_market_spawn" if tab=="shop_items" else None)
     state=_state(); notice=session.pop("dashboard_notice",None)
     notice_level=session.pop("dashboard_notice_level","success")
     pages={"overview":_overview,"mind":_mind,"adventure":_adventure,"automation":_automation,"moderation":_moderation,"engagement":_engagement,"achievements":_achievements,"quests":_quests,"friendship":_friendship,"companions":_companions,"economy":_economy,"shop_items":_shop_items,"giveaways":_giveaways,"tickets":_tickets,"roles_setup":_roles_setup,"hangry":_hangry,"community":_community,"message_studio":_message_studio,"analytics":_analytics,"activity_logs":_activity_logs,"system":_system}
@@ -2879,14 +2900,22 @@ def dashboard_action():
         if not context: abort(401)
         sid,guilds,eligible=context
         guild_id=request.form.get("guild_id","")
-        guild,_=_get_access(sid,guilds,guild_id)
-        gid=guild.id; state=_state(); action=request.form.get("action","")
+        action=request.form.get("action","")
+        required_slot="black_market_spawn" if action=="black_market_drop_spawn" else None
+        guild,_=_get_access(sid,guilds,guild_id,required_slot=required_slot)
+        gid=guild.id; state=_state()
         actor=_tokens[sid]["user"].get("username","dashboard user")
-        async def authorize_dashboard_edit():
-            uid=int(_tokens[sid]["user"]["id"])
-            return await _dashboard_is_admin(guild, uid)
-        if not _run_bot(authorize_dashboard_edit()):
-            raise PermissionError("Dashboard changes require Administrator permission.")
+        uid=int(_tokens[sid]["user"]["id"])
+        if action=="black_market_drop_spawn":
+            member=_run_bot(guild.fetch_member(uid))
+            checker=state.get("cinnamon_command_access_decision")
+            if not callable(checker) or checker(member,"black_market_spawn") is not True:
+                raise PermissionError("You need the configured Black Market Spawn role.")
+        else:
+            async def authorize_dashboard_edit():
+                return await _dashboard_is_admin(guild, uid)
+            if not _run_bot(authorize_dashboard_edit()):
+                raise PermissionError("Dashboard changes require Administrator permission.")
         if action in {"welcome","goodbye","ai_channel","log_channel","special_logs","automod","antiraid","levelrole_add","levelrole_remove","economy_item_add","economy_item_save","economy_item_remove","shop_items_log_channel","shop_catalog_restore","black_market_drop_config","black_market_drop_spawn","shop_item_add","shop_item_save","shop_item_disable","shop_recipe_save","shop_recipe_remove","shop_box_reward_add","shop_box_reward_remove","shop_box_weight","shop_box_distribution","economy_income_add","economy_income_remove","giveaway_create","giveaway_edit","giveaway_draft_save","giveaway_draft_update","giveaway_draft_publish","giveaway_draft_delete","giveaway_end","giveaway_cancel","giveaway_template_save","giveaway_template_delete","giveaway_repeat_create","giveaway_repeat_stop","giveaway_reroll","config_backup_restore","hangry_logs","recall","message_send","community_features_settings","community_event_create","community_event_cancel","community_poll_create","community_poll_close","security_settings","moderation_controls_settings","verification_publish","appeal_settings","appeal_portal_publish","appeal_portal_rotate","dashboard_appeal_review","ticket_dashboard_claim","ticket_dashboard_unclaim","role_bonus_save","role_bonus_remove","pet_member_slots_save","pet_member_slots_remove","achievement_pet_slots_save","story_pet_slots_save"}:
             if not _tokens[sid]["user"].get("id"): abort(401)
         if action=="brain_settings":
@@ -3740,6 +3769,33 @@ def dashboard_action():
                 rollback_shop_item_disable,
                 metadata={"last_known_price": int(before.get("price", 0) or 0)})
             session["dashboard_notice"] = "Item hidden from the shop. Existing inventory and recipes were preserved."
+        elif action == "black_market_drop_config":
+            channel_id=request.form.get("channel_id","").strip()
+            channel=guild.get_channel(int(channel_id)) if channel_id.isdigit() else None
+            if not channel or getattr(channel,"guild",None).id != gid:
+                raise ValueError("Choose a text channel in this server.")
+            perms=channel.permissions_for(guild.me)
+            if not perms.send_messages or not perms.embed_links:
+                raise ValueError("Cinnamon needs Send Messages and Embed Links in the selected channel.")
+            root=state.setdefault("advanced_features_data",{}).setdefault("black_market_drop_config_v1",{})
+            key=str(gid); previous=copy.deepcopy(root.get(key))
+            root[key]={"channel_id":int(channel.id)}
+            try:
+                _save()
+            except Exception:
+                if previous is None: root.pop(key,None)
+                else: root[key]=previous
+                raise
+            _audit(gid,actor,"Black Market drop channel updated",f"Channel {channel.mention} ({channel.id}).")
+            session["dashboard_notice"]="Black Market drop channel saved to durable storage."
+        elif action == "black_market_drop_spawn":
+            spawn=state.get("_bm_spawn_drop")
+            if not callable(spawn):
+                raise RuntimeError("Black Market drop service is unavailable.")
+            ok,message=_run_bot(spawn(guild,actor_id=uid,source="dashboard"),timeout=45)
+            if not ok:
+                raise ValueError(message)
+            session["dashboard_notice"]=message
         elif action == "shop_recipe_save":
             recipe_id = request.form.get("recipe_id", "").strip().lower()
             name = request.form.get("name", "").strip()
@@ -4593,7 +4649,7 @@ def dashboard_action():
     except (ValueError,PermissionError) as exc:
         session["dashboard_notice_level"]="error"
         session["dashboard_notice"]=str(exc)[:300]
-        return redirect(url_for("cinnamon_dashboard.dashboard_home",guild_id=request.form.get("guild_id",""),tab={"brain_settings":"mind","mind_settings":"mind","economy_item_add":"economy","economy_item_save":"economy","economy_item_remove":"economy","economy_income_add":"economy","economy_income_remove":"economy","giveaway_create":"giveaways","giveaway_edit":"giveaways","giveaway_end":"giveaways","giveaway_cancel":"giveaways","giveaway_template_save":"giveaways","giveaway_template_delete":"giveaways","giveaway_repeat_create":"giveaways","giveaway_repeat_stop":"giveaways","giveaway_reroll":"giveaways","ticket_settings_save":"tickets","ticket_panel_save":"tickets","ticket_panel_update":"tickets","ticket_panel_publish":"tickets","ticket_panel_delete":"tickets","ticket_dashboard_claim":"tickets","ticket_dashboard_unclaim":"tickets","roles_setup_save":"roles_setup","config_backup_restore":"system","hangry_logs":"hangry","moderate":"moderation","automod":"moderation","antiraid":"moderation","achievement_settings":"achievements","quest_settings":"quests","xp_settings":"engagement","xp_channel_remove":"engagement","category_log_set":"system","category_log_disable":"system","run_setup":"system","message_send":"message_studio"}.get(request.form.get("action"),"community")))
+        return redirect(url_for("cinnamon_dashboard.dashboard_home",guild_id=request.form.get("guild_id",""),tab={"brain_settings":"mind","mind_settings":"mind","economy_item_add":"economy","economy_item_save":"economy","economy_item_remove":"economy","economy_income_add":"economy","economy_income_remove":"economy","giveaway_create":"giveaways","giveaway_edit":"giveaways","giveaway_end":"giveaways","giveaway_cancel":"giveaways","giveaway_template_save":"giveaways","giveaway_template_delete":"giveaways","giveaway_repeat_create":"giveaways","giveaway_repeat_stop":"giveaways","giveaway_reroll":"giveaways","ticket_settings_save":"tickets","ticket_panel_save":"tickets","ticket_panel_update":"tickets","ticket_panel_publish":"tickets","ticket_panel_delete":"tickets","ticket_dashboard_claim":"tickets","ticket_dashboard_unclaim":"tickets","roles_setup_save":"roles_setup","black_market_drop_config":"shop_items","black_market_drop_spawn":"shop_items","config_backup_restore":"system","hangry_logs":"hangry","moderate":"moderation","automod":"moderation","antiraid":"moderation","achievement_settings":"achievements","quest_settings":"quests","xp_settings":"engagement","xp_channel_remove":"engagement","category_log_set":"system","category_log_disable":"system","run_setup":"system","message_send":"message_studio"}.get(request.form.get("action"),"community")))
     except Exception as exc:
         log.exception("Dashboard action failed (%s)",type(exc).__name__)
         session["dashboard_notice_level"]="error"
