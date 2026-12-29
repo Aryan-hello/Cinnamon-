@@ -535,8 +535,16 @@ def _shop_items(guild, state):
         "<h1>Shop & Items Workshop</h1><p class='muted'>Create and manage shop items, crafting recipes, Mystery Box reward pools and their relative weights without editing code.</p>"
         f"<div class='statusline' style='margin-bottom:16px'>{storage}<span class='pill'>{len(shop)} catalogue items</span><span class='pill'>{len(recipes)} active recipes</span></div>"
         "<div class='grid'><article class='card full'><h2>Dedicated change log</h2><p class='muted'>Current destination: " +
-    bm_cfg = advanced.get("black_market_drop_config_v1", {}).get(str(gid), {}) if isinstance(advanced, dict) else {}
-    bm_channel_id = int(bm_cfg.get("channel_id", 0) or 0) if isinstance(bm_cfg, dict) else 0
+    bm_cfg_root = advanced.get("black_market_drop_config_v1", {}) if isinstance(advanced, dict) else {}
+    if not isinstance(bm_cfg_root, dict):
+        bm_cfg_root = {}
+    bm_cfg = bm_cfg_root.get(str(gid), {})
+    if not isinstance(bm_cfg, dict):
+        bm_cfg = {}
+    try:
+        bm_channel_id = int(bm_cfg.get("channel_id", 0) or 0)
+    except (TypeError, ValueError):
+        bm_channel_id = 0
     bm_channel = guild.get_channel(bm_channel_id) if bm_channel_id else None
     bm_channel_form = _form(
         gid, "black_market_drop_config",
@@ -546,9 +554,14 @@ def _shop_items(guild, state):
         "Save Black Market channel",
     )
     bm_spawn_form = _form(gid, "black_market_drop_spawn", "", "Spawn 20-minute drop")
-    bm_record = advanced.get("black_market_drops_v1", {}).get(str(gid), {}) if isinstance(advanced, dict) else {}
-    bm_status = ("Active until " + dt.datetime.fromtimestamp(float(bm_record.get("expires_at", 0)), dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-                 if isinstance(bm_record, dict) and bm_record.get("status") == "active" and float(bm_record.get("expires_at", 0) or 0) > time.time()
+    bm_drop_root = advanced.get("black_market_drops_v1", {}) if isinstance(advanced, dict) else {}
+    bm_record = bm_drop_root.get(str(gid), {}) if isinstance(bm_drop_root, dict) else {}
+    try:
+        bm_expiry = float(bm_record.get("expires_at", 0) or 0) if isinstance(bm_record, dict) else 0
+    except (TypeError, ValueError):
+        bm_expiry = 0
+    bm_status = ("Active until " + dt.datetime.fromtimestamp(bm_expiry, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                 if isinstance(bm_record, dict) and bm_record.get("status") == "active" and bm_expiry > time.time()
                  else "No active drop")
     black_market_drop_card = (
         "<article class='card full'><h2>Black Market drop lifecycle</h2><p class='muted'>Channel: " +
