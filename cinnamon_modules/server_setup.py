@@ -574,8 +574,9 @@ async def setup_cmd(interaction: discord.Interaction, hangry_games_channel: disc
                                   if ch.name.lower() in {"general", "general-chat", "chat"}),
                                  channels["cinnamon-games"])
     bm_permissions = chosen_bm_channel.permissions_for(guild.me)
-    if not bm_permissions.send_messages or not bm_permissions.embed_links:
-        raise RuntimeError("The Black Market channel must allow Cinnamon to send messages and embeds.")
+    public_permissions = chosen_bm_channel.permissions_for(guild.default_role)
+    if not bm_permissions.send_messages or not bm_permissions.embed_links or not public_permissions.view_channel:
+        raise RuntimeError("The Black Market channel must be public and allow Cinnamon to send messages and embeds.")
     bm_root[bm_key] = {"channel_id": int(chosen_bm_channel.id)}
     if not await bd_save_data():
         if previous_bm_config is None:
