@@ -701,6 +701,9 @@ class BlackMarketView(discord.ui.View):
 @bot.tree.command(name="black-market", description="Visit Cinnamon's rotating Black Market")
 @app_commands.guild_only()
 async def black_market_cmd(interaction: discord.Interaction):
+    drop_opener = globals().get("_bm_open_current_drop")
+    if callable(drop_opener):
+        return await drop_opener(interaction)
     market = _market(interaction.guild.id)
     e = cinnamon_embed("🕶️ Cinnamon's Black Market", "A rotating market with limited stock. Listings change every day.", color=0x2F3136, user=interaction.user, footer=f"Black Market • {market['date']} • Daily rotation")
     lines=[]
