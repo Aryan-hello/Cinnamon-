@@ -67,8 +67,9 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn('"per_member_limit": int(per_member_limit)', economy)
         self.assertIn('name="black_market_enabled"', self.dashboard)
         self.assertIn('name="per_member_limit"', self.dashboard)
-        self.assertIn('black_market_enabled', self.advanced)
-        self.assertIn('per_member_limit', self.advanced)
+        drops = (ROOT / "cinnamon_modules" / "black_market_drops.py").read_text(encoding="utf-8")
+        self.assertIn('black_market_enabled', drops)
+        self.assertIn('per_member_limit', drops)
 
     def test_black_market_dashboard_channel_and_manual_spawn_are_present(self):
         access = (ROOT / "cinnamon_modules" / "command_access.py").read_text(encoding="utf-8")
