@@ -154,7 +154,7 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
                 "base_two": {"name": "Base Two"},
                 "custom_item": {"name": "Custom"},
             },
-            "random": SimpleNamespace(choices=lambda population, weights, k: population[0]),
+            "random": SimpleNamespace(choices=lambda population, weights, k: [population[0]]),
         }
         path = ROOT / "cinnamon_modules" / "advanced_economy.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
