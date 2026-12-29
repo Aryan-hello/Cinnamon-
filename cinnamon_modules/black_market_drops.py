@@ -564,8 +564,11 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
 async def _bm_open_current_drop(interaction):
     gid = int(interaction.guild.id)
     record = _bm_drop_root().get(str(gid))
-    if not isinstance(record, dict) or record.get("status") != "active":
+    if not isinstance(record, dict):
         return await cinnamon_send(interaction, "There is no active Black Market drop right now.", ephemeral=True)
+    if record.get("status") != "active":
+        message = "This Black Market drop has expired." if record.get("status") == "expired" else "There is no active Black Market drop right now."
+        return await cinnamon_send(interaction, message, ephemeral=True)
     if _bm_drop_is_expired(record):
         await _bm_cleanup_guild_drop(interaction.guild)
         return await cinnamon_send(interaction, "This Black Market drop has expired.", ephemeral=True)
@@ -577,6 +580,23 @@ async def _bm_open_current_drop(interaction):
         interaction,
         f"A Black Market drop is active in {channel.mention} until <t:{int(record['expires_at'])}:R>.",
         ephemeral=True,
+    )
+
+
+async def _bm_prefix_open_current_drop(ctx):
+    record = _bm_drop_root().get(str(ctx.guild.id))
+    if not isinstance(record, dict):
+        return await ctx.reply("There is no active Black Market drop right now.", mention_author=False)
+    if record.get("status") != "active" or _bm_drop_is_expired(record):
+        await _bm_cleanup_guild_drop(ctx.guild)
+        return await ctx.reply("This Black Market drop has expired.", mention_author=False)
+    channel = ctx.guild.get_channel(int(record.get("channel_id", 0) or 0))
+    if channel is None:
+        await _bm_expire_drop(ctx.guild, record, reason="channel_deleted")
+        return await ctx.reply("This Black Market drop has expired because its channel is unavailable.", mention_author=False)
+    return await ctx.reply(
+        f"A Black Market drop is active in {channel.mention} until <t:{int(record['expires_at'])}:R>.",
+        mention_author=False,
     )
 
 
