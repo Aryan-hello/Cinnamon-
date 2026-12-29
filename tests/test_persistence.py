@@ -156,6 +156,24 @@ class PersistenceBehaviorTests(unittest.TestCase):
         self.assertEqual(restored["ECONOMY_ITEMS"]["fish"]["price"], 1000)
         self.assertEqual(restored["ECONOMY_ITEMS"]["small_box"]["price"], 50)
 
+    def test_saved_grow_a_garden_opt_out_survives_restart(self):
+        ns = persistence_runtime()
+        ns["GAG_SERVICE_ITEMS"] = {
+            "gag_nightmare": {
+                "name": "Nightmare Service", "price": 1500,
+                "category": "grow_a_garden", "service_type": "grow_a_garden",
+            }
+        }
+        ns["ECONOMY_ITEMS"]["gag_nightmare"] = {
+            "name": "Nightmare Service", "price": 1500, "category": "General",
+        }
+
+        restored = restart(ns)
+        item = restored["ECONOMY_ITEMS"]["gag_nightmare"]
+
+        self.assertEqual(item["category"], "General")
+        self.assertNotIn("service_type", item)
+
     def test_black_market_channel_scheduler_drop_and_member_caps_survive_restart(self):
         ns = persistence_runtime()
         advanced = ns["advanced_features_data"]
