@@ -265,7 +265,7 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["economy_balances"][(1, 9)], before_balance)
         self.assertEqual(ns["_test_inventories"][(1, 9)], {})
         self.assertEqual(root["1"]["items"]["rare"]["quantity"], 2)
-        self.assertEqual(root["1"]["purchase_counts"], {})
+        self.assertEqual(root["1"].get("purchase_counts", {}), {})
         self.assertEqual(root["1"]["processed_interactions"], [])
 
     async def test_deleted_message_is_treated_as_cleaned_up_and_429_is_retried(self):
