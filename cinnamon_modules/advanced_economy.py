@@ -727,6 +727,20 @@ class BlackMarketView(discord.ui.View):
         item_id = str((interaction.data.get("values") or [""])[0])
         lock = _CINNAMON_SHOP_LOCKS.setdefault((int(self.guild_id), int(self.user_id)), asyncio.Lock())
         async with lock:
+            receipt_root = ADVANCED_FEATURES.setdefault("black_market_purchase_receipts_v1", {})
+            if not isinstance(receipt_root, dict):
+                await interaction.response.send_message("⚠️ Purchase records are unavailable. Please try again later.", ephemeral=True)
+                return
+            receipt_key = str(self.guild_id)
+            receipts = receipt_root.setdefault(receipt_key, [])
+            if not isinstance(receipts, list):
+                await interaction.response.send_message("⚠️ Purchase records are malformed. Please contact an administrator.", ephemeral=True)
+                return
+            interaction_id = str(getattr(interaction, "id", "") or "")
+            if interaction_id and interaction_id in receipts:
+                await interaction.response.send_message("That purchase request was already processed.", ephemeral=True)
+                return
+
             market = _market(self.guild_id)
             listing = market["stock"].get(item_id)
             item = ECONOMY_ITEMS.get(item_id)
@@ -756,20 +770,6 @@ class BlackMarketView(discord.ui.View):
             limit = int(item.get("max_per_person", 0))
             if limit and int(inv.get(item_id, 0)) + 1 > limit:
                 await interaction.response.send_message(f"🕶️ You can only own **{limit}× {item['name']}**.", ephemeral=True)
-                return
-
-            receipt_root = ADVANCED_FEATURES.setdefault("black_market_purchase_receipts_v1", {})
-            if not isinstance(receipt_root, dict):
-                await interaction.response.send_message("⚠️ Purchase records are unavailable. Please try again later.", ephemeral=True)
-                return
-            receipt_key = str(self.guild_id)
-            receipts = receipt_root.setdefault(receipt_key, [])
-            if not isinstance(receipts, list):
-                await interaction.response.send_message("⚠️ Purchase records are malformed. Please contact an administrator.", ephemeral=True)
-                return
-            interaction_id = str(getattr(interaction, "id", "") or "")
-            if interaction_id and interaction_id in receipts:
-                await interaction.response.send_message("That purchase request was already processed.", ephemeral=True)
                 return
 
             old_balance = economy_balances.get(balance_key)
