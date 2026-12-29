@@ -88,6 +88,13 @@ class ShopWorkshopSourceTests(unittest.TestCase):
         self.assertIn('expires_at', drops)
         self.assertIn('processed_interactions', drops)
 
+    def test_recall_preserves_shared_item_flags_and_black_market_limits(self):
+        economy = (ROOT / "cinnamon_modules" / "economy.py").read_text(encoding="utf-8")
+        self.assertIn("clean_item = dict(item)", economy)
+        self.assertIn('clean_item["per_member_limit"]', economy)
+        self.assertIn('clean_item["black_market_enabled"]', economy)
+        self.assertIn('if current is None and not isinstance(snapshot_items, dict):', economy)
+
     def test_shop_audit_records_structured_prices_and_failure_results(self):
         self.assertIn('"guild_id": int(guild_id)', self.dashboard)
         self.assertIn('"result": "success"', self.dashboard)
