@@ -96,6 +96,19 @@ class ShopItemRuntimeTests(unittest.TestCase):
         self.assertIn("previous_price = int(previous_item.get", dashboard)
         self.assertIn("price {previous_price} -> {price} Catnip", dashboard)
 
+    def test_shop_audit_records_guild_actor_timestamp_result_and_structured_prices(self):
+        helper = self.economy[
+            self.economy.index("async def _economy_shop_catalog_commit"):
+            self.economy.index('@economy_group.command(name="add-item-shop"')
+        ]
+        self.assertIn('"guild_id": int(guild_id)', helper)
+        self.assertIn('"timestamp": timestamp', helper)
+        self.assertIn('"result": "success"', helper)
+        self.assertIn('"actor_id": actor_id', helper)
+        self.assertIn('metadata={"old_price": old_price, "new_price": new_price}', self.economy)
+        self.assertIn('metadata={"last_known_price": int(before_item.get("price", 1) or 0)}', self.economy)
+        self.assertIn('"last_known_price"', self.dashboard)
+
     def test_catalogue_add_and_remove_are_audited_and_rollback_on_save_failure(self):
         add = self.economy[
             self.economy.index("async def economy_add_item_shop_cmd"):
