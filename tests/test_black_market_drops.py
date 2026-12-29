@@ -195,14 +195,9 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         }}
         ns = drop_namespace(root, save_result=True, now=1000)
         ns["time"] = SimpleNamespace(time=lambda: 1000)
-        load_functions(
-            ["_bm_purchase_drop_item", "_bm_drop_is_expired", "_bm_member_cap_reached"],
-            {
-                **ns,
-                "_bm_drop_is_expired": lambda record, now=None: record.get("status") != "active" or record["expires_at"] <= now,
-                "_bm_member_cap_reached": load_functions(["_bm_member_cap_reached"], {})["_bm_member_cap_reached"],
-            },
-        )
+        ns["_bm_drop_is_expired"] = lambda record, now=None: record.get("status") != "active" or record["expires_at"] <= now
+        ns["_bm_member_cap_reached"] = load_functions(["_bm_member_cap_reached"], {})["_bm_member_cap_reached"]
+        load_functions(["_bm_purchase_drop_item"], ns)
         buy = ns["_bm_purchase_drop_item"]
         ok, _ = await buy(1, "drop-2", 9, "rare", interaction_id="int-1")
         self.assertTrue(ok)
@@ -231,14 +226,9 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         }}
         ns = drop_namespace(root, save_result=False, now=1000)
         ns["time"] = SimpleNamespace(time=lambda: 1000)
-        load_functions(
-            ["_bm_purchase_drop_item", "_bm_drop_is_expired", "_bm_member_cap_reached"],
-            {
-                **ns,
-                "_bm_drop_is_expired": lambda record, now=None: record.get("status") != "active" or record["expires_at"] <= now,
-                "_bm_member_cap_reached": load_functions(["_bm_member_cap_reached"], {})["_bm_member_cap_reached"],
-            },
-        )
+        ns["_bm_drop_is_expired"] = lambda record, now=None: record.get("status") != "active" or record["expires_at"] <= now
+        ns["_bm_member_cap_reached"] = load_functions(["_bm_member_cap_reached"], {})["_bm_member_cap_reached"]
+        load_functions(["_bm_purchase_drop_item"], ns)
         before_balance = ns["economy_balances"][(1, 9)]
         ok, message = await ns["_bm_purchase_drop_item"](1, "drop-3", 9, "rare", interaction_id="retry-1")
         self.assertFalse(ok)
