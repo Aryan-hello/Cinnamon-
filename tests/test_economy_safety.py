@@ -209,7 +209,7 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pool(1, "common", "items"), ["base_item"])
 
     async def test_malformed_explicit_mystery_weight_is_not_given_a_default_chance(self):
-        namespace = {"random": NS(choices=lambda population, weights, k: population[0])}
+        namespace = {"random": SimpleNamespace(choices=lambda population, weights, k: population[0])}
         choose = extract_function(
             ROOT / "cinnamon_modules/advanced_economy.py", "_weighted_box_choice", namespace
         )
