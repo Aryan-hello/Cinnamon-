@@ -365,12 +365,12 @@ def _shop_items(guild, state):
         ".shop-create-tile{border:2px dashed var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--surface-2))}"
         ".shop-product-icon{font-size:42px;line-height:1.2;min-height:52px;display:grid;place-items:center}.shop-product-name{font-weight:750;line-height:1.25;overflow-wrap:anywhere}"
         ".shop-product-price{font-size:18px;font-weight:800;color:var(--accent)}.shop-product-price small{font-size:11px;font-weight:600;color:var(--muted)}.shop-product-edit{font-size:12px;color:var(--muted)}"
-        ".shop-recipe-grid{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;width:100%;min-width:0;box-sizing:border-box}.shop-recipe-card{min-width:0;width:100%;box-sizing:border-box;overflow-wrap:anywhere}.shop-recipe-card form{min-width:0}.shop-recipe-card input,.shop-recipe-card select,.shop-recipe-card textarea{max-width:100%;box-sizing:border-box}.shop-item-dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(680px,calc(100vw - 24px));max-height:min(88dvh,900px);background:var(--surface);color:var(--text);box-shadow:0 24px 80px #0008}"
+        ".shop-recipe-grid{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;width:100%;min-width:0;box-sizing:border-box}.shop-box-grid{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;width:100%;min-width:0;box-sizing:border-box}.shop-recipe-card{min-width:0;width:100%;box-sizing:border-box;overflow-wrap:anywhere}.shop-recipe-card form{min-width:0}.shop-recipe-card input,.shop-recipe-card select,.shop-recipe-card textarea{max-width:100%;box-sizing:border-box}.shop-item-dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(680px,calc(100vw - 24px));max-height:min(88dvh,900px);background:var(--surface);color:var(--text);box-shadow:0 24px 80px #0008}"
         ".shop-item-dialog[open]{display:block}.shop-item-dialog::backdrop{background:#09070bd9;backdrop-filter:blur(4px)}.shop-dialog-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:18px 22px;background:var(--surface);border-bottom:1px solid var(--line)}"
         ".shop-dialog-head h2{margin:4px 0 0}.shop-dialog-close{border:0;background:var(--surface-2);color:var(--text);width:40px;height:40px;border-radius:12px;font-size:26px;cursor:pointer}"
         ".shop-dialog-body{padding:18px 22px 24px;overflow:auto;max-height:calc(88dvh - 82px)}.shop-editor-section{border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}.shop-editor-section h3{margin:0 0 12px}"
         ".shop-editor-section textarea{width:100%;resize:vertical}.shop-builder-field{display:flex;flex-direction:column;gap:6px;margin:10px 0;font-size:13px;font-weight:650}.shop-builder-field input,.shop-builder-field select,.shop-builder-field textarea,.shop-builder-inline select,.shop-builder-inline input{width:100%;min-height:40px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface-2);padding:8px 10px;color:var(--ink)}.shop-builder-field select[multiple]{min-height:96px}.shop-builder-list{display:grid;gap:10px;margin:10px 0}.shop-builder-row,.shop-builder-outcome{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:12px;margin:8px 0}.shop-builder-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.shop-builder-inline{display:grid;grid-template-columns:minmax(0,1fr) 100px 42px;gap:8px;margin:8px 0}.shop-builder-button,.shop-builder-remove{border:1px solid var(--line-strong);border-radius:9px;padding:9px 12px;background:var(--surface-3);font-weight:650;cursor:pointer}.shop-builder-remove{color:var(--red)}.shop-builder-outcome h4{margin:8px 0}.shop-dialog-danger{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}.shop-dialog-body .actions{position:sticky;bottom:-24px;background:var(--surface);padding:12px 0 2px}"
-        "@media(max-width:520px){.shop-product-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px}.shop-recipe-grid{grid-template-columns:minmax(0,1fr);gap:10px}.shop-product-tile{min-height:150px;padding:14px 8px}.shop-product-icon{font-size:36px}.shop-dialog-head{padding:14px 16px}.shop-dialog-body{padding:14px 16px 20px}}"
+        "@media(max-width:520px){.shop-product-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px}.shop-recipe-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px}.shop-box-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px}.shop-product-tile{min-height:150px;padding:14px 8px}.shop-product-icon{font-size:36px}.shop-dialog-head{padding:14px 16px}.shop-dialog-body{padding:14px 16px 20px}}"
         "</style><div class='shop-catalog-toolbar'><div><h2>Shop catalogue</h2><p class='muted'>Tap an item card to edit it.</p></div><span class='pill'>" + str(len(shop)) + " items</span></div>"
         "<div class='shop-product-grid'><button type='button' class='shop-product-tile shop-create-tile' data-shop-open='shop-create-dialog'><span class='shop-product-icon'>＋</span><span class='shop-product-name'>CREATE ITEM</span><span class='shop-product-edit'>Add to catalogue</span></button>"
         + item_grid + "</div>" + "".join(item_dialogs) + create_dialog
@@ -439,9 +439,8 @@ def _shop_items(guild, state):
     )
     recipe_card = (
         "<button type='button' class='shop-product-tile shop-create-tile shop-recipe-card' data-shop-open='shop-recipe-create-dialog'><span class='shop-product-icon'>＋</span><span class='shop-product-name'>CREATE RECIPE</span><span class='shop-product-edit'>Add a crafting recipe</span></button>"
-        + recipe_create_dialog
     )
-    recipe_grid = "<div class='shop-recipe-grid'>" + ("".join(recipe_rows) or "<article class='card shop-recipe-card'><p class='muted'>No active recipes.</p></article>") + "</div>"
+    recipe_grid = "<div class='shop-recipe-grid'>" + recipe_card + ("".join(recipe_rows) or "<article class='card shop-recipe-card'><p class='muted'>No active recipes.</p></article>") + "</div>"
 
     box_cards = []
     box_dialogs = []
@@ -524,8 +523,8 @@ def _shop_items(guild, state):
         f"<div class='statusline' style='margin-bottom:16px'>{storage}<span class='pill'>{len(shop)} catalogue items</span><span class='pill'>{len(recipes)} active recipes</span></div>"
         "<div class='grid'><article class='card full'><h2>Dedicated change log</h2><p class='muted'>Current destination: " +
         _esc(channel.mention if channel else "Not configured") + "</p>" + channel_form + "</article>"
-        + restore_card + shop_editor_ui + recipe_card + "<article class='card full'><h2>Active crafting recipes</h2></article>" + recipe_grid + "".join(recipe_dialogs)
-        + "".join(box_cards) + "".join(box_dialogs) + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
+        + restore_card + shop_editor_ui + "<article class='card full'><h2>Active crafting recipes</h2></article>" + recipe_grid + recipe_create_dialog + "".join(recipe_dialogs)
+        + "<div class='shop-box-grid'>" + "".join(box_cards) + "</div>" + "".join(box_dialogs) + "<article class='card full'><h2>Recent Shop & Items audit history</h2><p class='muted'>Last 30 events shown; up to 500 per server are retained in the Upstash-backed snapshot.</p>" + audit_html + "</article></div>"
     )
 
 
@@ -1602,7 +1601,7 @@ def _moderation(guild, state):
     )
     portal_controls = ""
     if portal_url:
-        portal_controls += "<div class='field'><label>Member appeal portal link</label><input readonly value='" + _esc(portal_url) + "' onclick='this.select()'><small>Share this link with members. Discord sign-in is required; banned former members can appeal too.</small></div>"
+        portal_controls += "<div class='field'><label>Member appeal portal link</label><input readonly value='" + _esc(portal_url) + "'><small>Share this link with members. Discord sign-in is required; banned former members can appeal too.</small></div>"
     portal_controls += (
         "<div class='actions'><form method='post' action='/dashboard/action'>" + _csrf_input() +
         "<input type='hidden' name='guild_id' value='" + str(gid) + "'><input type='hidden' name='action' value='appeal_portal_publish'>" +
@@ -3644,6 +3643,8 @@ def dashboard_action():
                 except ValueError:
                     raise ValueError("Expiry must be a valid ISO date/time, for example 2026-12-31T23:59:00+00:00.")
             before = copy.deepcopy(items)
+            previous_item = before.get(item_id, {})
+            previous_price = int(previous_item.get("price", 0) or 0) if isinstance(previous_item, dict) else 0
             updated = dict(items.get(item_id, {}))
             updated.update({
                 "name": name, "price": price,
@@ -3677,7 +3678,7 @@ def dashboard_action():
                 items.clear(); items.update(before)
             _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
                 "Item created" if action == "shop_item_add" else "Item edited",
-                f"{item_id}: {name}; price={price} Catnip; shop_enabled={updated['shop_enabled']}; craftable={updated['craftable']}; "
+                f"{item_id}: {name}; " + (f"initial price={price} Catnip; " if action == "shop_item_add" else f"price {previous_price} -> {price} Catnip; ") + f"shop_enabled={updated['shop_enabled']}; craftable={updated['craftable']}; "
                 f"stock={'unlimited' if updated['stock_unlimited'] else updated['stock_quantity']}; expires_at={updated['expires_at'] or 'never'}; "
                 f"usable={updated['usable']}; reusable={updated['reusable']}; use_cooldown_seconds={updated['use_cooldown_seconds']}; "
                 f"purchase_requirements={len(updated['purchase_requirements'])} sections; use_requirements={len(updated['use_requirements'])} sections; "
@@ -3887,18 +3888,28 @@ def dashboard_action():
             if action=="economy_item_save" and item_id not in items: raise ValueError("That shop item no longer exists.")
             name=request.form.get("name","").strip(); price=int(request.form.get("price","0")); limit=int(request.form.get("max_per_person","0"))
             if not name or len(name)>80 or not 1<=price<=10000000 or not 0<=limit<=999999: raise ValueError("Check item name, price (1–10,000,000) and limit (0–999,999).")
+            previous_price = int(items.get(item_id, {}).get("price", 0) or 0) if action == "economy_item_save" else None
+            before_catalog = copy.deepcopy(items)
             items[item_id]={"name":name,"price":price,"emoji":request.form.get("emoji","🐾")[:8] or "🐾","description":request.form.get("description","")[:300],"max_per_person":limit,"shop_enabled":True,"pet_abilities_enabled":"pet_abilities_enabled" in request.form}
-            _save(); _audit(gid,actor,"Dashboard: shop item saved",f"{item_id}: {name}, {price} Catnip")
-            send_log=state.get("send_log")
-            if callable(send_log): _run_bot(send_log(gid,title="🛒 Shop item added" if action=="economy_item_add" else "✏️ Shop item edited",category="economy",fields=[("Action","Added" if action=="economy_item_add" else "Edited"),("Admin",str(actor)),("Item ID",item_id),("Name",name),("Price",str(price)),("Emoji",items[item_id]["emoji"]),("Description",items[item_id]["description"]),("Per-person limit",str(limit)),("Shop enabled","true"),("Catalog scope","Global shared shop")]))
+            price_detail = f"initial price={price} Catnip" if previous_price is None else f"price {previous_price} -> {price} Catnip"
+            def rollback_legacy_shop_save():
+                items.clear(); items.update(before_catalog)
+            _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
+                "Item created" if action == "economy_item_add" else "Item edited",
+                f"{item_id}: {name}; {price_detail}.",
+                rollback_legacy_shop_save)
             session["dashboard_notice"]="Shop item saved."
         elif action=="economy_item_remove":
             item_id=request.form.get("item_id","").strip()
             if item_id not in state["ECONOMY_ITEMS"]: raise ValueError("That shop item no longer exists.")
+            before_catalog = copy.deepcopy(state["ECONOMY_ITEMS"])
             removed_item=state["ECONOMY_ITEMS"].pop(item_id)
-            _save(); _audit(gid,actor,"Dashboard: shop item removed",f"Removed catalog item {item_id}; existing member inventories were preserved.")
-            send_log=state.get("send_log")
-            if callable(send_log): _run_bot(send_log(gid,title="🗑️ Shop item removed",category="economy",fields=[("Action","Removed"),("Admin",str(actor)),("Item ID",item_id),("Name",removed_item.get("name",item_id)),("Price",str(removed_item.get("price",1))),("Emoji",removed_item.get("emoji","🐾")),("Description",removed_item.get("description","")[:300]),("Per-person limit",str(removed_item.get("max_per_person",0))),("Catalog scope","Global shared shop")]))
+            def rollback_legacy_shop_remove():
+                state["ECONOMY_ITEMS"].clear(); state["ECONOMY_ITEMS"].update(before_catalog)
+            _shop_workshop_commit(state, gid, actor, int(_tokens[sid]["user"]["id"]),
+                "Item removed",
+                f"Removed catalog item {item_id}; last price={int(removed_item.get('price',1))} Catnip; existing member inventories were preserved.",
+                rollback_legacy_shop_remove)
             session["dashboard_notice"]="Shop item removed. Existing inventories were preserved."
         elif action=="role_bonus_save":
             role_id=request.form.get("role_id","").strip()
@@ -4562,5 +4573,22 @@ def security_headers(response):
     response.headers["X-Frame-Options"]="DENY"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
     response.headers["Cache-Control"]="no-store"
-    response.headers["Content-Security-Policy"]="default-src 'self' https://cdn.discordapp.com; img-src 'self' https://cdn.discordapp.com data:; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
+    # Nonces allow trusted inline script blocks while keeping inline event
+    # handler attributes blocked by the Content Security Policy.
+    nonce = secrets.token_urlsafe(18)
+    if response.mimetype == "text/html":
+        body = response.get_data()
+        body = re.sub(
+            rb"<script(?![^>]*nonce=)",
+            b'<script nonce="' + nonce.encode("ascii") + b'"',
+            body,
+        )
+        response.set_data(body)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self' https://cdn.discordapp.com; "
+        "script-src 'self' 'nonce-" + nonce + "'; "
+        "img-src 'self' https://cdn.discordapp.com data:; "
+        "style-src 'self' 'unsafe-inline'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'self'"
+    )
     return response
