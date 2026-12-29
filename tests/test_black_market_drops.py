@@ -188,6 +188,38 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await ns["_bm_open_current_drop"](interaction)
         self.assertEqual(responses, [("This Black Market drop has expired.", True)])
 
+    async def test_cleanup_queue_retries_old_expired_drop_after_new_drop_replaces_it(self):
+        deleted = []
+        current = {"drop_id": "new", "status": "active", "expires_at": 9999,
+                   "channel_id": 10, "message_id": 200}
+        old = {"drop_id": "old", "status": "expired", "expires_at": 500,
+               "channel_id": 10, "message_id": 100, "message_deleted": False}
+        root = {"1": current}
+        queue = {"1": [old]}
+        async def expire(guild, record, **kwargs):
+            deleted.append(record["message_id"])
+            record["message_deleted"] = True
+            queue["1"] = [row for row in queue["1"] if row["drop_id"] != record["drop_id"]]
+            return True
+        ns = load_functions(
+            ["_bm_cleanup_guild_drop", "_bm_retry_cleanup_queue"],
+            {
+                "_bm_drop_root": lambda: root,
+                "_bm_cleanup_root": lambda: queue,
+                "_BM_DROP_LOCKS": {},
+                "_bm_asyncio": asyncio,
+                "_bm_drop_is_expired": lambda record, now=None: record["expires_at"] <= now,
+                "_BM_REGISTERED_MESSAGES": {200},
+                "_bm_expire_drop": expire,
+                "discord": SimpleNamespace(NotFound=Exception, Forbidden=Exception, HTTPException=Exception),
+            },
+        )
+        guild = SimpleNamespace(id=1, get_channel=lambda channel_id: object())
+        changed = await ns["_bm_cleanup_guild_drop"](guild, now=1000)
+        self.assertTrue(changed)
+        self.assertEqual(deleted, [100])
+        self.assertEqual(queue["1"], [])
+
     async def test_startup_cleanup_expires_drop_that_elapsed_during_restart(self):
         deleted = []
         async def expire(guild, record, **kwargs):
