@@ -569,12 +569,10 @@ async def _bm_spawn_drop(guild, *, actor_id=None, source="manual"):
                 audit_root.pop(audit_key, None)
             else:
                 audit_root[audit_key] = audit_before
-            try:
-                await message.delete()
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                pass
+            cleanup_ok = await _bm_delete_message(guild, record)
             await _bm_record_spawn_failure(
-                gid, actor_id, "Durable snapshot save failed; posted message cleanup was attempted.",
+                gid, actor_id,
+                f"Durable snapshot save failed; posted message cleanup succeeded={bool(cleanup_ok)}.",
                 drop_id=drop_id, channel_id=channel.id, message_id=message.id, source=source,
             )
             return False, "The drop was not published because its Upstash snapshot could not be confirmed."
