@@ -187,6 +187,67 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("enabled_item", stock)
         self.assertNotIn("disabled_item", stock)
 
+    async def test_black_market_duplicate_interaction_is_processed_only_once(self):
+        from types import SimpleNamespace as NS
+
+        balances = {(1, 7): 500}
+        inventory = {}
+        listing = {"quantity": 1, "price": 200}
+        market = {"stock": {"fish": listing}}
+        purchases = {}
+        responses = []
+
+        async def saved():
+            return True
+
+        async def send_message(message, **kwargs):
+            responses.append(message)
+
+        async def guard(self, interaction):
+            return True
+
+        async def economy_log(*args, **kwargs):
+            return None
+
+        advanced = {"black_market_purchases": {}}
+        namespace = {
+            "asyncio": asyncio,
+            "_CINNAMON_SHOP_LOCKS": {},
+            "_market": lambda guild_id: market,
+            "ECONOMY_ITEMS": {"fish": {"name": "Fish", "emoji": "🐟", "black_market_enabled": True, "max_per_person": 0}},
+            "BLACK_MARKET_POOL": ["fish"],
+            "economy_balance": lambda guild_id, user_id: balances.get((guild_id, user_id), 0),
+            "economy_balances": balances,
+            "economy_inventory_for": lambda guild_id, user_id: inventory,
+            "ADVANCED_FEATURES": advanced,
+            "_af_key": lambda guild_id, user_id: f"{guild_id}:{user_id}",
+            "bd_save_data": saved,
+            "log": NS(exception=lambda *args, **kwargs: None),
+            "economy_log": economy_log,
+        }
+        buy = extract_method(
+            ROOT / "cinnamon_modules/advanced_economy.py", "BlackMarketView", "_buy", namespace
+        )
+        harness = NS(guild_id=1, user_id=7)
+        harness._guard = guard.__get__(harness, NS)
+        harness._buy = buy.__get__(harness, NS)
+        interaction = NS(
+            id=456,
+            data={"values": ["fish"]},
+            user=NS(id=7),
+            response=NS(send_message=send_message),
+        )
+
+        await harness._buy(interaction)
+        await harness._buy(interaction)
+
+        self.assertEqual(balances[(1, 7)], 300)
+        self.assertEqual(inventory, {"fish": 1})
+        self.assertEqual(listing["quantity"], 0)
+        self.assertEqual(advanced["black_market_purchases"]["1:7"], 1)
+        self.assertEqual(advanced["black_market_purchase_receipts_v1"]["1"], ["456"])
+        self.assertTrue(any("already processed" in message.lower() for message in responses))
+
     async def test_black_market_save_failure_restores_balance_inventory_stock_and_count(self):
         from types import SimpleNamespace as NS
 
@@ -232,6 +293,7 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         harness._guard = guard.__get__(harness, NS)
         harness._buy = buy.__get__(harness, NS)
         interaction = NS(
+            id=123,
             data={"values": ["fish"]},
             user=NS(id=7, __str__=lambda self: "tester"),
             response=NS(send_message=send_message),
@@ -242,6 +304,7 @@ class EconomySafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inventory, {})
         self.assertEqual(listing["quantity"], 2)
         self.assertEqual(purchases, {})
+        self.assertEqual(namespace["ADVANCED_FEATURES"]["black_market_purchase_receipts_v1"]["1"], [])
         self.assertTrue(any("couldn't save" in message.lower() for message in responses))
     async def test_generic_craft_rolls_back_when_storage_raises(self):
         inventory = {"wood": 3, "stone": 2}
