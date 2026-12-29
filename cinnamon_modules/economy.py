@@ -1727,13 +1727,13 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
 @economy_group.command(name="add-item-shop", description="Admin: add an item to the Catnip shop")
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(item_id="Unique shop ID", name="Item name", price="Price in Catnip", description="Optional item description", per_person_limit="Optional maximum quantity one member can own", emoji="Optional emoji")
-async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: str, name: str, price: app_commands.Range[int, 1, 10000000], description: str | None = None, per_person_limit: int | None = None, emoji: str = "🐾"):
+@app_commands.describe(item_id="Unique shop ID", name="Item name", price="Price in Catnip", description="Optional item description", per_person_limit="Optional maximum quantity one member can own", emoji="Optional emoji", black_market_enabled="Allow this item in the rotating Black Market")
+async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: str, name: str, price: app_commands.Range[int, 1, 10000000], description: str | None = None, per_person_limit: int | None = None, emoji: str = "🐾", black_market_enabled: bool = False):
     item_id = re.sub(r"[^a-z0-9_-]", "", item_id.lower())[:32]
     if not item_id or item_id in ECONOMY_ITEMS:
         await cinnamon_send(interaction, "❌ That item ID is invalid or already exists.", ephemeral=True)
         return
-    ECONOMY_ITEMS[item_id] = {"name": name[:80], "price": int(price), "emoji": emoji[:8] or "🐾", "description": (description or "No description provided.")[:300], "max_per_person": int(per_person_limit or 0)}
+    ECONOMY_ITEMS[item_id] = {"name": name[:80], "price": int(price), "emoji": emoji[:8] or "🐾", "description": (description or "No description provided.")[:300], "max_per_person": int(per_person_limit or 0), "black_market_enabled": bool(black_market_enabled)}
     def rollback_shop_add():
         ECONOMY_ITEMS.pop(item_id, None)
     try:
@@ -1768,8 +1768,8 @@ async def autocomplete_shop_item_ids(interaction: discord.Interaction, current: 
 @app_commands.autocomplete(item_id=autocomplete_shop_item_ids)
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(item_id="Item ID to edit", name="New name", price="New price", description="New description", per_person_limit="New per-person limit; 0 means unlimited", emoji="New emoji")
-async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: str, name: str | None = None, price: int | None = None, description: str | None = None, per_person_limit: int | None = None, emoji: str | None = None):
+@app_commands.describe(item_id="Item ID to edit", name="New name", price="New price", description="New description", per_person_limit="New per-person limit; 0 means unlimited", emoji="New emoji", black_market_enabled="Include this item in the rotating Black Market")
+async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: str, name: str | None = None, price: int | None = None, description: str | None = None, per_person_limit: int | None = None, emoji: str | None = None, black_market_enabled: bool | None = None):
     import copy as _shop_copy
 
     item_id = item_id.lower().strip()
@@ -1777,7 +1777,7 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     if item is None:
         await cinnamon_send(interaction, "❌ That shop item doesn't exist.", ephemeral=True)
         return
-    if all(x is None for x in (name, price, description, per_person_limit, emoji)):
+    if all(x is None for x in (name, price, description, per_person_limit, emoji, black_market_enabled)):
         await cinnamon_send(interaction, "❌ Choose at least one property to edit.", ephemeral=True)
         return
     if price is not None and not 1 <= price <= 10000000:
@@ -1789,10 +1789,11 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     if description is not None: item["description"] = description[:300]
     if per_person_limit is not None: item["max_per_person"] = int(per_person_limit)
     if emoji is not None: item["emoji"] = emoji[:8] or "🐾"
+    if black_market_enabled is not None: item["black_market_enabled"] = bool(black_market_enabled)
     new_price = int(item.get("price", 0) or 0)
     price_detail = f"price changed: {old_price} → {new_price} Catnip" if old_price != new_price else f"price unchanged: {new_price} Catnip"
     changed = []
-    for field in ("name", "description", "max_per_person", "emoji"):
+    for field in ("name", "description", "max_per_person", "emoji", "black_market_enabled"):
         if before.get(field) != item.get(field):
             changed.append(field)
     if old_price != new_price:
@@ -1809,7 +1810,7 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     except Exception:
         log.exception("Could not persist shop item edit %s", item_id)
         return await cinnamon_send(interaction, "The item changes were rolled back because the catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(interaction.guild.id, title="✏️ Shop item edited", fields=[("Action","Edited"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",item.get("name",item_id)),("Price change",f"{old_price} → {new_price} Catnip"),("Emoji",item.get("emoji","🐾")),("Description",item.get("description","")[:300]),("Per-person limit",str(int(item.get("max_per_person",0)))),("Shop enabled",str(bool(item.get("shop_enabled",True))).lower())])
+    await economy_log(interaction.guild.id, title="✏️ Shop item edited", fields=[("Action","Edited"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",item.get("name",item_id)),("Price change",f"{old_price} → {new_price} Catnip"),("Emoji",item.get("emoji","🐾")),("Description",item.get("description","")[:300]),("Per-person limit",str(int(item.get("max_per_person",0)))),("Shop enabled",str(bool(item.get("shop_enabled",True))).lower()),("Black Market eligible",str(bool(item.get("black_market_enabled",False))).lower())])
     await cinnamon_send(interaction, f"✅ Updated **{item['emoji']} {item['name']}** (`{item_id}`).", ephemeral=True)
 
 
