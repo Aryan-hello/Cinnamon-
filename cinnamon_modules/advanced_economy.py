@@ -148,8 +148,10 @@ def _weighted_box_choice(item_ids: list[str], weights: dict) -> str | None:
     """Pick from a box pool using positive per-item weights; defaults to 1."""
     if not item_ids:
         return None
-    if not isinstance(weights, dict):
+    if weights is None:
         weights = {}
+    elif not isinstance(weights, dict):
+        return None
     usable = []
     values = []
     for item_id in item_ids:
@@ -765,9 +767,24 @@ class BlackMarketView(discord.ui.View):
                 await interaction.response.send_message(f"🕶️ You can only own **{limit}× {item['name']}**.", ephemeral=True)
                 return
 
+            receipt_root = ADVANCED_FEATURES.setdefault("black_market_purchase_receipts_v1", {})
+            if not isinstance(receipt_root, dict):
+                await interaction.response.send_message("⚠️ Purchase records are unavailable. Please try again later.", ephemeral=True)
+                return
+            receipt_key = str(self.guild_id)
+            receipts = receipt_root.setdefault(receipt_key, [])
+            if not isinstance(receipts, list):
+                await interaction.response.send_message("⚠️ Purchase records are malformed. Please contact an administrator.", ephemeral=True)
+                return
+            interaction_id = str(getattr(interaction, "id", "") or "")
+            if interaction_id and interaction_id in receipts:
+                await interaction.response.send_message("That purchase request was already processed.", ephemeral=True)
+                return
+
             old_balance = economy_balances.get(balance_key)
             old_inventory = dict(inv)
             old_stock = int(listing.get("quantity", 0))
+            old_receipts = list(receipts)
             purchase_key = _af_key(self.guild_id, self.user_id)
             purchases = ADVANCED_FEATURES.setdefault("black_market_purchases", {})
             old_purchase_count = purchases.get(purchase_key)
@@ -775,6 +792,9 @@ class BlackMarketView(discord.ui.View):
             inv[item_id] = int(inv.get(item_id, 0)) + 1
             listing["quantity"] = old_stock - 1
             purchases[purchase_key] = int(old_purchase_count or 0) + 1
+            if interaction_id:
+                receipts.append(interaction_id)
+                del receipts[:-500]
             try:
                 saved = await bd_save_data()
                 if not saved:
@@ -787,6 +807,7 @@ class BlackMarketView(discord.ui.View):
                 inv.clear()
                 inv.update(old_inventory)
                 listing["quantity"] = old_stock
+                receipts[:] = old_receipts
                 if old_purchase_count is None:
                     purchases.pop(purchase_key, None)
                 else:
