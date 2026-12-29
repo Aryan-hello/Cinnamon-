@@ -328,11 +328,13 @@ async def craft_item(guild_id, user, recipe_id, quantity=1):
         if not 1 <= needed <= 999:
             return False, "⚠️ This recipe is misconfigured: ingredient quantities must be 1–999."
         ingredients[ingredient_id] = needed
-    try:
-        if isinstance(quantity, bool):
-            raise ValueError
-        quantity = max(1, min(int(quantity), 25))
-    except (TypeError, ValueError):
+    if isinstance(quantity, bool) or not (
+            isinstance(quantity, int)
+            or (isinstance(quantity, str) and quantity.strip().isdigit())
+    ):
+        return False, "❌ Craft quantity must be a whole number from 1 to 25."
+    quantity = int(quantity)
+    if not 1 <= quantity <= 25:
         return False, "❌ Craft quantity must be a whole number from 1 to 25."
     lock = _CINNAMON_SHOP_LOCKS.setdefault((int(guild_id), int(user.id)), asyncio.Lock())
     async with lock:
