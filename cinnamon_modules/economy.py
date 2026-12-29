@@ -1771,7 +1771,6 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
             root.pop(key, None)
         await emit("failure", "Upstash snapshot save failed")
         raise
-    await emit("success", "Upstash snapshot committed")
     return True
 
 
@@ -1797,7 +1796,7 @@ async def economy_add_item_shop_cmd(interaction: discord.Interaction, item_id: s
     except Exception:
         log.exception("Could not persist new shop item %s", item_id)
         return await cinnamon_send(interaction, "The item was not added because its catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(interaction.guild.id, title="🛒 Shop item added", fields=[("Action","Added"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",name[:80]),("Initial price",f"{int(price)} Catnip"),("Emoji",emoji[:8] or "🐾"),("Description",(description or "No description provided.")[:300]),("Per-person limit",str(int(per_person_limit or 0))),("Black Market eligible",str(bool(black_market_enabled)).lower()),("Per-member limit per drop",str(int(per_member_limit))),("Shop enabled","true")])
+    await economy_log(interaction.guild.id, title="🛒 Shop item added", fields=[("Action","Added"),("Actor", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",name[:80]),("Initial price",f"{int(price)} Catnip"),("New Price",f"{int(price)} Catnip"),("Result","success"),("Emoji",emoji[:8] or "🐾"),("Description",(description or "No description provided.")[:300]),("Per-person limit",str(int(per_person_limit or 0))),("Black Market eligible",str(bool(black_market_enabled)).lower()),("Per-member limit per drop",str(int(per_member_limit))),("Shop enabled","true")])
     await cinnamon_send(interaction, f"✅ Added **{emoji} {name}** (`{item_id}`) to the shop.", ephemeral=True)
 
 
@@ -1864,7 +1863,7 @@ async def economy_edit_shop_item_cmd(interaction: discord.Interaction, item_id: 
     except Exception:
         log.exception("Could not persist shop item edit %s", item_id)
         return await cinnamon_send(interaction, "The item changes were rolled back because the catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(interaction.guild.id, title="✏️ Shop item edited", fields=[("Action","Edited"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",item.get("name",item_id)),("Price change",f"{old_price} → {new_price} Catnip"),("Emoji",item.get("emoji","🐾")),("Description",item.get("description","")[:300]),("Per-person limit",str(int(item.get("max_per_person",0)))),("Black Market eligible",str(bool(item.get("black_market_enabled",False))).lower()),("Per-member limit per drop",str(int(item.get("per_member_limit",0) or 0))),("Shop enabled",str(bool(item.get("shop_enabled",True))).lower())])
+    await economy_log(interaction.guild.id, title="✏️ Shop item edited", fields=[("Action","Edited"),("Actor", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",item.get("name",item_id)),("Price change",f"{old_price} → {new_price} Catnip"),("Old Price",f"{old_price} Catnip"),("New Price",f"{new_price} Catnip"),("Result","success"),("Emoji",item.get("emoji","🐾")),("Description",item.get("description","")[:300]),("Per-person limit",str(int(item.get("max_per_person",0)))),("Black Market eligible",str(bool(item.get("black_market_enabled",False))).lower()),("Per-member limit per drop",str(int(item.get("per_member_limit",0) or 0))),("Shop enabled",str(bool(item.get("shop_enabled",True))).lower())])
     await cinnamon_send(interaction, f"✅ Updated **{item['emoji']} {item['name']}** (`{item_id}`).", ephemeral=True)
 
 
@@ -1905,7 +1904,7 @@ async def economy_remove_item_shop_cmd(interaction: discord.Interaction, item_id
     except Exception:
         log.exception("Could not persist shop item removal %s", item_id)
         return await cinnamon_send(interaction, "The item was not removed because the catalogue save could not be confirmed. Please try again after storage is healthy.", ephemeral=True)
-    await economy_log(guild_id, title="🗑️ Shop item removed", fields=[("Action","Removed"),("Admin", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",before_item.get("name",item_id)),("Last price",f"{int(before_item.get('price',1))} Catnip"),("Emoji",before_item.get("emoji","🐾")),("Description",before_item.get("description","")[:300]),("Per-person limit",str(int(before_item.get("max_per_person",0)))),("Inventory copies removed",str(removed_inventory)),("Removed from inventories",str(bool(remove_from_inventories)).lower())])
+    await economy_log(guild_id, title="🗑️ Shop item removed", fields=[("Action","Removed"),("Actor", f"{interaction.user} ({interaction.user.id})"),("Item ID",item_id),("Name",before_item.get("name",item_id)),("Last price",f"{int(before_item.get('price',1))} Catnip"),("Last Known Price",f"{int(before_item.get('price',1))} Catnip"),("Result","success"),("Emoji",before_item.get("emoji","🐾")),("Description",before_item.get("description","")[:300]),("Per-person limit",str(int(before_item.get("max_per_person",0)))),("Inventory copies removed",str(removed_inventory)),("Removed from inventories",str(bool(remove_from_inventories)).lower())])
     await cinnamon_send(interaction, f"🗑️ Removed **{before_item.get('name', item_id)}** from the shop. " + (f"Also removed **{removed_inventory}** copies from inventories." if remove_from_inventories else "Existing inventory copies were kept."), ephemeral=True)
 
 
