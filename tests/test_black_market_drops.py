@@ -146,9 +146,12 @@ class BlackMarketDropLifecycleTests(unittest.IsolatedAsyncioTestCase):
         async def emit(*args, **kwargs):
             return None
         audit = []
+        audit_root = {}
         ns = load_functions(
             ["_bm_expire_drop", "_bm_drop_is_expired"],
             {
+                "_bm_copy": copy,
+                "_bm_audit_root": lambda: audit_root,
                 "_bm_delete_message": delete_message,
                 "_bm_append_audit": lambda *args: audit.append(args),
                 "_bm_emit_log": emit,
