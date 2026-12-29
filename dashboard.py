@@ -3717,6 +3717,7 @@ def dashboard_action():
                 f"{item_id}: {name}; " + (f"initial price={price} Catnip; " if action == "shop_item_add" else f"price {previous_price} -> {price} Catnip; ") + f"shop_enabled={updated['shop_enabled']}; craftable={updated['craftable']}; "
                 f"stock={'unlimited' if updated['stock_unlimited'] else updated['stock_quantity']}; expires_at={updated['expires_at'] or 'never'}; "
                 f"usable={updated['usable']}; reusable={updated['reusable']}; use_cooldown_seconds={updated['use_cooldown_seconds']}; "
+                f"black_market_enabled={updated['black_market_enabled']}; "
                 f"purchase_requirements={len(updated['purchase_requirements'])} sections; use_requirements={len(updated['use_requirements'])} sections; "
                 f"actions={len(updated['actions'])}; random_outcomes={len(updated['random_outcomes'])}.",
                 rollback_shop_item)
