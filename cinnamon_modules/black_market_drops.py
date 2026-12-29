@@ -263,7 +263,7 @@ async def _bm_cleanup_guild_drop(guild, *, now=None):
     return False
 
 
-async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id):
+async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id, interaction_id=None):
     lock = _BM_DROP_LOCKS.setdefault(int(guild_id), _bm_asyncio.Lock())
     async with lock:
         record = _bm_drop_root().get(str(int(guild_id)))
@@ -284,6 +284,10 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id):
             return False, "That listing has invalid data and cannot be purchased."
         if price < 1 or quantity < 1:
             return False, "That Black Market listing has sold out."
+        receipts = record.setdefault("processed_interactions", [])
+        receipt = str(interaction_id or "")
+        if receipt and receipt in receipts:
+            return False, "That purchase request was already processed."
         if _bm_member_cap_reached(record, user_id, item_id, cap, 1):
             return False, f"You have reached this drop's limit of {cap} for that item."
         balance_key = (int(guild_id), int(user_id))
@@ -292,6 +296,7 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id):
         old_inventory = _bm_copy.deepcopy(inventory)
         old_listing = _bm_copy.deepcopy(listing)
         old_counts = _bm_copy.deepcopy(record.get("purchase_counts", {}))
+        old_receipts = list(receipts)
         if economy_balance(guild_id, user_id) < price:
             return False, f"You need {price:,} Catnip to buy that item."
         economy_balances[balance_key] = economy_balance(guild_id, user_id) - price
@@ -300,6 +305,9 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id):
         counts = record.setdefault("purchase_counts", {})
         member_counts = counts.setdefault(str(int(user_id)), {})
         member_counts[str(item_id)] = int(member_counts.get(str(item_id), 0)) + 1
+        if receipt:
+            receipts.append(receipt)
+            del receipts[:-500]
         try:
             saved = await bd_save_data()
         except Exception:
@@ -317,6 +325,7 @@ async def _bm_purchase_drop_item(guild_id, drop_id, user_id, item_id):
                 record["purchase_counts"] = old_counts
             else:
                 record.pop("purchase_counts", None)
+            record["processed_interactions"] = old_receipts
             return False, "Cinnamon couldn't save that purchase. Catnip, inventory and stock were restored."
         await economy_log(
             guild_id, title="🕶️ Black Market drop purchase",
@@ -349,7 +358,8 @@ class BlackMarketDropView(discord.ui.View):
                         or _bm_drop_is_expired(record)):
                     return await cinnamon_send(interaction, "This Black Market drop has expired.", ephemeral=True)
                 ok, message = await _bm_purchase_drop_item(
-                    self.guild_id, self.drop_id, interaction.user.id, selected_id
+                    self.guild_id, self.drop_id, interaction.user.id, selected_id,
+                    interaction_id=getattr(interaction, "id", None),
                 )
                 await cinnamon_send(interaction, message, ephemeral=True)
             button.callback = callback
@@ -489,6 +499,9 @@ async def _bm_drop_scheduler():
             cfg = _bm_config_root().get(str(guild.id), {})
             channel_id = int(cfg.get("channel_id", 0) or 0) if isinstance(cfg, dict) else 0
             if not channel_id:
+                continue
+            active = _bm_drop_root().get(str(guild.id))
+            if isinstance(active, dict) and active.get("status") == "active" and not _bm_drop_is_expired(active):
                 continue
             last = _bm_scheduler_root().get(str(guild.id), {}).get("last_drop_date")
             if _bm_daily_spawn_due(last, today):
