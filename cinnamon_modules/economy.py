@@ -1657,7 +1657,7 @@ async def economy_item_remove_cmd(interaction: discord.Interaction, member: disc
 
 
 async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollback):
-    """Persist a catalogue mutation and its audit event as one recoverable snapshot."""
+    """Persist a catalogue mutation and its structured audit event as one recoverable snapshot."""
     import copy as _shop_copy
     import datetime as _shop_datetime
 
@@ -1667,16 +1667,24 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
         raise RuntimeError("Shop audit storage is unavailable.")
 
     root = advanced.setdefault("shop_item_audit_v1", {})
+    if not isinstance(root, dict):
+        rollback()
+        raise RuntimeError("Shop audit history is malformed; no catalogue change was saved.")
     key = str(int(guild_id))
     previous = _shop_copy.deepcopy(root.get(key, []))
+    if not isinstance(previous, list):
+        rollback()
+        raise RuntimeError("Shop audit history is malformed; no catalogue change was saved.")
     rows = root.setdefault(key, [])
     actor_id = int(getattr(actor, "id", 0) or 0)
     rows.append({
         "at": _shop_datetime.datetime.now(_shop_datetime.timezone.utc).isoformat(),
+        "guild_id": int(guild_id),
         "actor": str(actor)[:100],
         "actor_id": actor_id,
         "action": str(action)[:80],
         "details": str(details)[:1200],
+        "result": "success",
     })
     del rows[:-500]
     try:
@@ -1689,7 +1697,30 @@ async def _economy_shop_catalog_commit(guild_id, actor, action, details, rollbac
             root[key] = previous
         else:
             root.pop(key, None)
+        audit_writer = globals().get("audit_event")
+        if callable(audit_writer):
+            try:
+                await audit_writer(
+                    guild_id, "shop_items", str(action),
+                    actor_id=actor_id,
+                    metadata={"result": "failure", "details": str(details)[:800]},
+                )
+            except Exception:
+                log.exception("Could not write failed shop mutation audit for guild %s", guild_id)
         raise
+
+    # The snapshot is authoritative; the external stream is an additional
+    # searchable record and must not turn a committed save into a false failure.
+    audit_writer = globals().get("audit_event")
+    if callable(audit_writer):
+        try:
+            await audit_writer(
+                guild_id, "shop_items", str(action),
+                actor_id=actor_id,
+                metadata={"result": "success", "details": str(details)[:800]},
+            )
+        except Exception:
+            log.exception("Could not append external shop audit for guild %s", guild_id)
     return True
 
 
